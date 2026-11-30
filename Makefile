@@ -27,9 +27,19 @@ fmt-check:
 	if [ -n "$$out" ]; then \
 	  echo "unformatted files:" >&2; echo "$$out" >&2; exit 1; \
 	fi
-# Local pre-commit guard: trailing whitespace and conflict markers in tracked
-# changes not yet committed. The CI checkout is clean, so this is a no-op there.
+# Local pre-commit guard: conflict markers and trailing whitespace in tracked
+# changes, then the same check on untracked files, which git diff cannot see
+# until they are staged. The CI checkout is clean, so this is a no-op there.
 	@git diff --check HEAD
+	@bad="$$(git -c core.quotePath=false ls-files --others --exclude-standard | \
+	while IFS= read -r f; do \
+	  [ -f "$$f" ] || { \
+	    echo "note: skipped untracked path git cannot scan: $$f" >&2; \
+	    continue; \
+	  }; \
+	  git diff --no-index --check /dev/null -- "$$f"; \
+	done)"; \
+	if [ -n "$$bad" ]; then printf '%s\n' "$$bad" >&2; exit 1; fi
 
 lint:
 	@command -v $(GOLANGCI_LINT) >/dev/null 2>&1 || { \
