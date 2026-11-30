@@ -27,6 +27,9 @@ fmt-check:
 	if [ -n "$$out" ]; then \
 	  echo "unformatted files:" >&2; echo "$$out" >&2; exit 1; \
 	fi
+# Local pre-commit guard: trailing whitespace and conflict markers in anything
+# not yet committed. The CI checkout is clean, so this is a no-op there.
+	@git diff --check HEAD
 
 lint:
 	@command -v $(GOLANGCI_LINT) >/dev/null 2>&1 || { \
@@ -46,11 +49,15 @@ dod: docs-check fmt-check vet lint test build vuln
 	@echo "cases, real-provider smokes, and the public API surface."
 	@echo "See docs/definition-of-done.md."
 
-# docs-check fails on a relative link whose file is missing and on a #fragment
-# that no heading on the target page produces. The heading slug follows
-# GitHub: lowercase, drop everything but letters, digits, space, hyphen, and
-# underscore, then turn spaces into hyphens. Heading text must be unique;
-# GitHub appends -1 to a duplicate, and no reference file has one.
+# docs-check enforces the writing-standard plumbing a reviewer would otherwise
+# re-read by hand: relative links and #fragment anchors resolve, no em dash
+# (U+2014) outside a code fence, the §4 file caps hold, every reference document
+# has an index entry, and docs/plans and docs/research stay retired. The caps
+# and the no-em-dash rule are writing-standard §4 values; change them there and
+# here together. The heading slug follows GitHub: lowercase, drop everything but
+# letters, digits, space, hyphen, and underscore, then turn spaces into hyphens.
+# Heading text must be unique; GitHub appends -1 to a duplicate, and no
+# reference file has one.
 docs-check:
 	@for d in docs/plans docs/research; do \
 	  if [ -e "$$d" ]; then \
@@ -59,10 +66,46 @@ docs-check:
 	  fi; \
 	done; \
 	status=0; \
-	for f in README.md AGENTS.md SECURITY.md $$(find docs -type f -name '*.md' | sort); do \
+	for pair in AGENTS.md:60 README.md:250 docs/README.md:100 SECURITY.md:100; do \
+	  f=$${pair%:*}; cap=$${pair#*:}; \
+	  n=$$(wc -l < "$$f"); \
+	  if [ "$$n" -gt "$$cap" ]; then \
+	    echo "$$f: $$n lines, over the $$cap-line cap (writing standard §4)" >&2; \
+	    status=1; \
+	  fi; \
+	done; \
+	for f in docs/*.md docs/architecture/*.md; do \
+	  n=$$(wc -l < "$$f"); \
+	  if [ "$$n" -gt 400 ]; then \
+	    echo "$$f: $$n lines, over the 400-line reference cap (writing standard §4)" >&2; \
+	    status=1; \
+	  fi; \
+	done; \
+	for f in docs/*.md; do \
+	  case "$$f" in docs/README.md) continue;; esac; \
+	  base=$${f#docs/}; \
+	  if ! grep -qF "]($$base)" docs/README.md; then \
+	    echo "docs/README.md: no index entry for $$base" >&2; \
+	    status=1; \
+	  fi; \
+	done; \
+	for f in docs/architecture/*.md; do \
+	  base=$${f#docs/}; \
+	  if ! grep -qF "]($$base)" docs/architecture.md; then \
+	    echo "docs/architecture.md: no area-page entry for $$base" >&2; \
+	    status=1; \
+	  fi; \
+	done; \
+	emdash=$$(printf '\342\200\224'); \
+	for f in README.md AGENTS.md SECURITY.md CHANGELOG.md $$(find docs -type f -name '*.md' | sort); do \
 	  dir=$$(dirname "$$f"); \
 	  if [ $$(awk '/^[[:space:]]*(```|~~~)/{n++} END{print n%2}' "$$f") -ne 0 ]; then \
 	    echo "$$f: unbalanced code fence"; exit 1; \
+	  fi; \
+	  if awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$f" | \
+	    LC_ALL=C grep -qF -- "$$emdash"; then \
+	    echo "$$f: em dash (U+2014) in prose or a table cell; write '-' (writing standard §4)" >&2; \
+	    status=1; \
 	  fi; \
 	  awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$f" | \
 	  sed -E 's/`[^`]*`//g' | \

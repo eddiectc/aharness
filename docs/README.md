@@ -36,6 +36,8 @@ of leaving it to mislead the next reader.
   is not immutability: an issue or pull request that a later change contradicts
   is corrected or closed, so no reader is told to leave a record standing when
   the code has outgrown it.
+- [review-standard.md](review-standard.md) wins on review procedure,
+  independence, findings, rounds, and approval.
 - [definition-of-done.md](definition-of-done.md) applies to every task, fix,
   feature, refactor, and documentation change.
 
@@ -48,6 +50,7 @@ of leaving it to mislead the next reader.
 | [architecture.md](architecture.md) | SDK architecture index: system overview, precedence, recorded boundary, and one page per area under [architecture/](architecture/) |
 | [coding-standard.md](coding-standard.md) | Normative Go practice, dependencies, testing, and §8 review gates |
 | [definition-of-done.md](definition-of-done.md) | Normative completion checklist for every change |
+| [review-standard.md](review-standard.md) | Normative review procedure: independence, findings, rounds, approval, and agent reviewers |
 | [writing-standard.md](writing-standard.md) | Normative prose, comment, commit, issue, and pull-request rules |
 | [limits.md](limits.md) | The single source for SDK caps, limits, and timeouts |
 | [testing-strategy.md](testing-strategy.md) | Unit, integration, fuzz, and manual smoke layers |
@@ -66,11 +69,22 @@ git ls-tree -r --name-only f0e54f3^ docs/plans docs/research
 git show f0e54f3^:docs/plans/subagent-build.md
 ```
 
-## Link check
+## Docs check
 
-`make docs-check` verifies that relative links and image targets in `README.md`,
-`AGENTS.md`, `SECURITY.md`, and `docs/**/*.md` resolve, and that a `#fragment`
-matches a heading on the target page using GitHub's slug rules (lowercase,
-punctuation dropped, underscores kept, spaces as hyphens). Only inline links are
-read, and code fences are ignored so examples are not links. `make dod` runs this
-check as part of the full automated definition-of-done set.
+`make docs-check` enforces the writing standard's mechanical rules across
+`README.md`, `AGENTS.md`, `SECURITY.md`, `CHANGELOG.md`, and `docs/**/*.md`:
+
+- a relative link or image target resolves, and a `#fragment` matches a heading
+  on the target page using GitHub's slug rules (lowercase, punctuation dropped,
+  underscores kept, spaces as hyphens); only inline links are read, and code
+  fences are ignored so examples are not links;
+- no em dash (U+2014) outside a code fence, and the
+  [§4](writing-standard.md#4-shape-and-budgets) line caps hold: `AGENTS.md` 60,
+  `README.md` 250, this file 100, `SECURITY.md` 100, a reference 400;
+- every `docs/*.md` has an entry in this index, and every
+  `docs/architecture/*.md` one in [architecture.md](architecture.md);
+- `docs/plans/` and `docs/research/` stay retired.
+
+`make dod` runs it with the rest of the automated definition-of-done set. A
+rule here costs one check; the same rule in prose costs a reviewer on every
+documentation change.

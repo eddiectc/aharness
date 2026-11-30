@@ -81,7 +81,8 @@ branch cut from `main`:
    [definition of done](definition-of-done.md) §5).
 3. Run `make dod` locally and fix failures.
 4. Push the branch and open a pull request targeting `main`.
-5. Merge only when CI (`make dod`) is green and review is satisfied.
+5. Merge only when CI (`make dod`) is green and the
+   [review standard](review-standard.md#7-approval-and-merge) is satisfied.
 
 This is GitHub Flow (branch → PR → `main` → tag), not classic gitflow:
 there is no `develop` branch. Releases are tags on `main` (§2), so `main`
@@ -107,6 +108,9 @@ can drift from the `Makefile` (see the
 - No `go fix` as a check, no coverage gate, no `staticcheck` outside
   golangci-lint, no `gofumpt`: see the
   [coding standard](coding-standard.md) §8 for what is deliberately excluded.
+- No approval: a green run is evidence for a reviewer, not a review. A human
+  approval is recorded separately
+  ([review standard](review-standard.md#7-approval-and-merge)).
 
 ## 2. Releases
 
@@ -150,9 +154,10 @@ still fails, and that red run pins itself to the PR head.
 3. Run `make dod` locally and fix failures.
 4. Commit the release: `git commit -m "Release vX.Y.Z"`. Push the branch
    and open a pull request targeting `main`.
-5. Merge only when CI (`make dod`) is green. Use a merge commit, never
-   squash: the tag must be (or point at) an ancestor of `main`, and a
-   squash merge mints a new hash that orphans it.
+5. Merge only when CI (`make dod`) is green and the
+   [review standard](review-standard.md#7-approval-and-merge) is satisfied. Use
+   a merge commit, never squash: the tag must be (or point at) an ancestor of
+   `main`, and a squash merge mints a new hash that orphans it.
 6. After the merge lands, update local `main` and tag the release commit:
    `git tag -a vX.Y.Z -m "Release vX.Y.Z" <sha>`. Tagging the merge commit
    itself also satisfies the ancestry check.

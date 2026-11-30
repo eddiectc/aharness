@@ -15,9 +15,11 @@ SDK runtime contracts live in [docs/architecture.md](docs/architecture.md) and
 its area pages under `docs/architecture/`; the testing strategy lives in
 [docs/testing-strategy.md](docs/testing-strategy.md); caps and numbers live in
 [docs/limits.md](docs/limits.md). Every change verifies against the
-project-wide [docs/definition-of-done.md](docs/definition-of-done.md). The
-[documentation map](docs/README.md) is the index of the current reference;
-plans and research live in GitHub issues, never in the tree.
+[docs/definition-of-done.md](docs/definition-of-done.md) and lands through
+[docs/review-standard.md](docs/review-standard.md): a fresh-context review, a
+recorded human approval, no agent approval. The
+[documentation map](docs/README.md) indexes the reference; plans and research
+live in GitHub issues, never in the tree.
 
 Non-negotiables:
 
