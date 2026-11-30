@@ -74,10 +74,12 @@ git show f0e54f3^:docs/plans/subagent-build.md
 `make docs-check` enforces the writing standard's mechanical rules across
 `README.md`, `AGENTS.md`, `SECURITY.md`, `CHANGELOG.md`, and `docs/**/*.md`:
 
-- a relative link or image target resolves, and a `#fragment` matches a heading
-  on the target page using GitHub's slug rules (lowercase, punctuation dropped,
-  underscores kept, spaces as hyphens); only one-line inline links are read, so
-  give a local target an inline link and keep a `)` out of it;
+- a relative link, image, or `[label]: target` reference definition resolves,
+  in inline or reference style, with balanced parentheses in a local target,
+  an optional title or `<...>` wrapper, and a destination that may start on the
+  next line; an error names the file, the line, and the target;
+- a `#fragment` matches a heading on the target page using GitHub's slug rules
+  (lowercase, punctuation dropped, underscores kept, spaces as hyphens);
 - no em dash (U+2014) in prose or a table cell,
   [§4](writing-standard.md#4-shape-and-budgets), enforced outside code fences;
 - the §4 line caps hold: `AGENTS.md` 60, `README.md` 250, this file 100,

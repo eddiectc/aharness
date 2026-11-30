@@ -60,15 +60,19 @@ dod: docs-check fmt-check vet lint test build vuln
 	@echo "See docs/definition-of-done.md."
 
 # docs-check enforces the writing-standard plumbing a reviewer would otherwise
-# re-read by hand: relative links and #fragment anchors resolve, no em dash
-# (U+2014) outside a code fence, the §4 file caps hold, every reference document
-# has an index entry, and docs/plans and docs/research stay retired. The caps
-# and the no-em-dash rule are writing-standard §4 values; change them there and
-# here together. Only one-line inline links are read and a target cannot contain
-# a ')'; use an inline link for a local target. The heading slug follows GitHub:
-# lowercase, drop everything but letters, digits, space, hyphen, and underscore,
-# then turn spaces into hyphens. Heading text must be unique; GitHub appends -1
-# to a duplicate, and no reference file has one.
+# re-read by hand: relative links, images, and local `[label]: target` reference
+# definitions resolve, no em dash (U+2014) outside a code fence, the §4 file
+# caps hold, every reference document has an index entry, and docs/plans and
+# docs/research stay retired. The caps and the no-em-dash rule are
+# writing-standard §4 values; change them there and here together. The reader
+# skips fenced and inline code, unescapes a backslash and balances parentheses
+# in the destination, joins a destination that starts on the next line (one per
+# line), and drops a title or an angle-bracket wrapper; a broken one names the
+# file, the line, and the target. An http, https, or mailto target names no
+# file. The heading slug follows GitHub: lowercase, drop everything but ASCII
+# letters, digits, space, hyphen, and underscore, then turn spaces into
+# hyphens. Heading text must be unique; GitHub appends -1 to a duplicate, and
+# no reference file has one.
 docs-check:
 	@for d in docs/plans docs/research; do \
 	  if [ -e "$$d" ]; then \
@@ -122,21 +126,23 @@ docs-check:
 	    echo "$$f: em dash (U+2014) in prose or a table cell; write '-' (writing standard §4)" >&2; \
 	    status=1; \
 	  fi; \
-	  awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$f" | \
-	  sed -E 's/`[^`]*`//g' | \
-	  grep -oE '!?\[[^]]*\]\([^)]+\)' | \
-	  sed -E 's/^!?\[[^]]*\]\(//; s/\)$$//' | \
-	  while IFS= read -r link; do \
+	  links=$$(awk '/^[[:space:]]*(```|~~~)/ { fence = !fence; next } \
+	  fence { next } \
+	  { ln = NR; text = $$0; gsub(/`[^`]*`/, "", text); if (match(text, /^[[:space:]]{0,3}\[[^^][^]]*\]:/)) { dest = substr(text, RSTART + RLENGTH); sub(/^[[:space:]]+/, "", dest); if (dest == "" && (getline cont) > 0) { if (cont ~ /^[[:space:]]*(```|~~~)/) fence = !fence; else dest = cont } report(dest, ln) }; scan(text, ln) } \
+	  function scan(s, ln,   m, from, i, n, ch, depth, dest, cont, joined, cut) { n = length(s); cut = n; from = 1; while ((m = match(substr(s, from), /!?\[[^]]*\]\(/)) > 0) { i = from + m + RLENGTH - 1; depth = 1; dest = ""; while (i <= n) { ch = substr(s, i, 1); if (ch == "\\") { dest = dest substr(s, i + 1, 1); i += 2; continue } if (ch == "(") { depth++; dest = dest ch } else if (ch == ")") { depth--; if (depth == 0) break; dest = dest ch } else dest = dest ch; i++ } if (i > n) { if (!joined && (getline cont) > 0) { if (cont ~ /^[[:space:]]*(```|~~~)/) { fence = !fence; joined = 1; from = from + m; continue } s = s " " cont; n = length(s); joined = 1; continue } from = from + m; continue } report(dest, ln + (i > cut)); from = i + 1 } } \
+	  function report(dest, ln,   end) { sub(/^[[:space:]]+/, "", dest); sub(/[[:space:]]+$$/, "", dest); if (substr(dest, 1, 1) == "<") { end = index(dest, ">"); if (end > 1) dest = substr(dest, 2, end - 2) } else sub(/[[:space:]].*$$/, "", dest); if (dest != "") printf "%d %s\n", ln, dest }' "$$f") || status=1; \
+	  printf '%s\n' "$$links" | while read -r ln link; do \
+	    [ -n "$$link" ] || continue; \
 	    case "$$link" in http://*|https://*|mailto:*) continue;; esac; \
 	    anchor=; \
 	    case "$$link" in \
 	      '#'*) target="$$f"; path="$$f"; anchor=$${link#'#'};; \
-	      *'#'*) target=$${link%%#*}; target=$${target%% *}; path="$$dir/$$target"; anchor=$${link#*#};; \
-	      *) target=$${link%% *}; path="$$dir/$$target";; \
+	      *'#'*) target=$${link%%#*}; path="$$dir/$$target"; anchor=$${link#*#};; \
+	      *) target="$$link"; path="$$dir/$$link";; \
 	    esac; \
 	    anchor=$${anchor%% *}; \
 	    if [ -z "$$target" ] || [ ! -e "$$path" ]; then \
-	      echo "$$f: broken link: $$link (writing standard §4)" >&2; exit 1; \
+	      echo "$$f:$$ln: broken link: $$link (writing standard §4)" >&2; exit 1; \
 	    fi; \
 	    if [ -n "$$anchor" ]; then \
 	      if ! awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$path" | \
@@ -145,7 +151,7 @@ docs-check:
 	        tr 'A-Z' 'a-z' | \
 	        sed -E 's/[^a-z0-9 _-]//g; s/ /-/g' | \
 	        grep -qxF "$$anchor"; then \
-	        echo "$$f: broken anchor: $$link (no such heading in $$path)" >&2; exit 1; \
+	        echo "$$f:$$ln: broken anchor: $$link (no such heading in $$path)" >&2; exit 1; \
 	      fi; \
 	    fi; \
 	  done || status=1; \
