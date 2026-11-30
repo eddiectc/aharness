@@ -27,8 +27,8 @@ fmt-check:
 	if [ -n "$$out" ]; then \
 	  echo "unformatted files:" >&2; echo "$$out" >&2; exit 1; \
 	fi
-# Local pre-commit guard: trailing whitespace and conflict markers in anything
-# not yet committed. The CI checkout is clean, so this is a no-op there.
+# Local pre-commit guard: trailing whitespace and conflict markers in tracked
+# changes not yet committed. The CI checkout is clean, so this is a no-op there.
 	@git diff --check HEAD
 
 lint:
@@ -54,10 +54,11 @@ dod: docs-check fmt-check vet lint test build vuln
 # (U+2014) outside a code fence, the §4 file caps hold, every reference document
 # has an index entry, and docs/plans and docs/research stay retired. The caps
 # and the no-em-dash rule are writing-standard §4 values; change them there and
-# here together. The heading slug follows GitHub: lowercase, drop everything but
-# letters, digits, space, hyphen, and underscore, then turn spaces into hyphens.
-# Heading text must be unique; GitHub appends -1 to a duplicate, and no
-# reference file has one.
+# here together. Only one-line inline links are read and a target cannot contain
+# a ')'; use an inline link for a local target. The heading slug follows GitHub:
+# lowercase, drop everything but letters, digits, space, hyphen, and underscore,
+# then turn spaces into hyphens. Heading text must be unique; GitHub appends -1
+# to a duplicate, and no reference file has one.
 docs-check:
 	@for d in docs/plans docs/research; do \
 	  if [ -e "$$d" ]; then \
@@ -74,7 +75,7 @@ docs-check:
 	    status=1; \
 	  fi; \
 	done; \
-	for f in docs/*.md docs/architecture/*.md; do \
+	for f in $$(find docs -type f -name '*.md' | sort); do \
 	  n=$$(wc -l < "$$f"); \
 	  if [ "$$n" -gt 400 ]; then \
 	    echo "$$f: $$n lines, over the 400-line reference cap (writing standard §4)" >&2; \
@@ -89,10 +90,14 @@ docs-check:
 	    status=1; \
 	  fi; \
 	done; \
-	for f in docs/architecture/*.md; do \
-	  base=$${f#docs/}; \
-	  if ! grep -qF "]($$base)" docs/architecture.md; then \
-	    echo "docs/architecture.md: no area-page entry for $$base" >&2; \
+	for f in $$(find docs -mindepth 2 -type f -name '*.md' | sort); do \
+	  case "$$f" in \
+	    docs/architecture/*.md) base=$${f#docs/}; idx=docs/architecture.md;; \
+	    *) echo "$$f: no index rule for this directory; reference pages live in docs/ and docs/architecture/" >&2; \
+	       status=1; continue;; \
+	  esac; \
+	  if ! grep -qF "]($$base)" "$$idx"; then \
+	    echo "$$idx: no index entry for $$base" >&2; \
 	    status=1; \
 	  fi; \
 	done; \
@@ -100,7 +105,7 @@ docs-check:
 	for f in README.md AGENTS.md SECURITY.md CHANGELOG.md $$(find docs -type f -name '*.md' | sort); do \
 	  dir=$$(dirname "$$f"); \
 	  if [ $$(awk '/^[[:space:]]*(```|~~~)/{n++} END{print n%2}' "$$f") -ne 0 ]; then \
-	    echo "$$f: unbalanced code fence"; exit 1; \
+	    echo "$$f: unbalanced code fence" >&2; status=1; continue; \
 	  fi; \
 	  if awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$f" | \
 	    LC_ALL=C grep -qF -- "$$emdash"; then \
@@ -121,7 +126,7 @@ docs-check:
 	    esac; \
 	    anchor=$${anchor%% *}; \
 	    if [ -z "$$target" ] || [ ! -e "$$path" ]; then \
-	      echo "$$f: broken link: $$link"; exit 1; \
+	      echo "$$f: broken link: $$link (writing standard §4)" >&2; exit 1; \
 	    fi; \
 	    if [ -n "$$anchor" ]; then \
 	      if ! awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$path" | \
@@ -130,7 +135,7 @@ docs-check:
 	        tr 'A-Z' 'a-z' | \
 	        sed -E 's/[^a-z0-9 _-]//g; s/ /-/g' | \
 	        grep -qxF "$$anchor"; then \
-	        echo "$$f: broken anchor: $$link (no such heading in $$path)"; exit 1; \
+	        echo "$$f: broken anchor: $$link (no such heading in $$path)" >&2; exit 1; \
 	      fi; \
 	    fi; \
 	  done || status=1; \

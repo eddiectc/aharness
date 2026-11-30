@@ -76,13 +76,16 @@ git show f0e54f3^:docs/plans/subagent-build.md
 
 - a relative link or image target resolves, and a `#fragment` matches a heading
   on the target page using GitHub's slug rules (lowercase, punctuation dropped,
-  underscores kept, spaces as hyphens); only inline links are read, and code
-  fences are ignored so examples are not links;
-- no em dash (U+2014) outside a code fence, and the
-  [§4](writing-standard.md#4-shape-and-budgets) line caps hold: `AGENTS.md` 60,
-  `README.md` 250, this file 100, `SECURITY.md` 100, a reference 400;
-- every `docs/*.md` has an entry in this index, and every
-  `docs/architecture/*.md` one in [architecture.md](architecture.md);
+  underscores kept, spaces as hyphens); only one-line inline links are read, so
+  give a local target an inline link and keep a `)` out of it;
+- no em dash (U+2014) in prose or a table cell,
+  [§4](writing-standard.md#4-shape-and-budgets), enforced outside code fences;
+- the §4 line caps hold: `AGENTS.md` 60, `README.md` 250, this file 100,
+  `SECURITY.md` 100, a reference 400;
+- every other `docs/*.md` has an entry in this index, every
+  `docs/architecture/*.md` one in [architecture.md](architecture.md), and no
+  other directory holds reference pages; the entry check is a substring match,
+  so the link target itself is the proof;
 - `docs/plans/` and `docs/research/` stay retired.
 
 `make dod` runs it with the rest of the automated definition-of-done set. A
