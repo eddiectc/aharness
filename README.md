@@ -213,7 +213,7 @@ configuration docs in its own repository.
 Follow [AGENTS.md](AGENTS.md), the [coding standard](docs/coding-standard.md),
 and the [definition of done](docs/definition-of-done.md). `make dod` runs
 `docs-check`, formatting, `go vet`, `golangci-lint`, `go test -race`,
-`go build ./...`, and `govulncheck`.
+`go build -trimpath ./...`, and `govulncheck`.
 
 `main` is protected: work on a short-lived feature branch and open a pull
 request targeting `main`; never push directly to `main`. See

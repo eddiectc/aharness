@@ -9,7 +9,7 @@ PKGS := ./...
 all: build test
 
 build:
-	$(GO) build ./...
+	$(GO) build -trimpath $(PKGS)
 
 test:
 	$(GO) test -race -count=1 $(PKGS)
