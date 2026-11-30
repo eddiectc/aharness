@@ -66,7 +66,8 @@ the code outgrows it.
       [coding standard](coding-standard.md) §8 gates (`goimports`, `go vet`,
       `golangci-lint`, `go test -race -count=1 ./...`, `go build -trimpath
       ./...`, and `govulncheck ./...`) plus `docs-check` and the local
-      `git diff --check` whitespace guard.
+      whitespace guard, which runs `git diff --check` over tracked changes and
+      over each untracked file that git names plainly.
 - [ ] **Fuzzing.** Touched trust boundaries have fuzz coverage, or the existing
       fuzz targets still pass.
 - [ ] **Provider behavior.** Wire-format, streaming, or model-control changes
