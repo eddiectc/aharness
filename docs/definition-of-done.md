@@ -6,7 +6,8 @@
 - **Applies to:** every change in this repository
 - **Related:** [Go coding standard](coding-standard.md),
   [SDK architecture](architecture.md),
-  [testing strategy](testing-strategy.md), [limits](limits.md), and the
+  [testing strategy](testing-strategy.md), [limits](limits.md), the
+  [review standard](review-standard.md), and the
   [documentation map](README.md)
 
 A change is done only when every applicable item below holds. Do not silently
@@ -15,11 +16,12 @@ skip an item: state why it does not apply.
 Precedence: the [coding standard](coding-standard.md) wins on Go practice; the
 current reference documents ([architecture](architecture.md),
 [limits](limits.md), [testing strategy](testing-strategy.md)) win on structure
-and runtime contracts. A work record in an issue carries intent and evidence;
-where one disagrees with the current reference, the reference wins. Precedence
-is not immutability: an issue is edited as the work lands and corrected when it
-turns out to be wrong, and the reference is corrected when the code outgrows
-it.
+and runtime contracts; the [review standard](review-standard.md) wins on review
+procedure, independence, findings, rounds, and approval. A work record in an
+issue carries intent and evidence; where one disagrees with the current
+reference, the reference wins. Precedence is not immutability: an issue is edited as the work lands and
+corrected when it turns out to be wrong, and the reference is corrected when
+the code outgrows it.
 
 ## 1. Behavior and scope
 
@@ -63,7 +65,8 @@ it.
 - [ ] **Automated DoD checks.** `make dod` passes. It runs the
       [coding standard](coding-standard.md) §8 gates (`goimports`, `go vet`,
       `golangci-lint`, `go test -race -count=1 ./...`, `go build -trimpath
-      ./...`, and `govulncheck ./...`) plus `docs-check`.
+      ./...`, and `govulncheck ./...`) plus `docs-check` and the local
+      `git diff --check` whitespace guard.
 - [ ] **Fuzzing.** Touched trust boundaries have fuzz coverage, or the existing
       fuzz targets still pass.
 - [ ] **Provider behavior.** Wire-format, streaming, or model-control changes
@@ -120,3 +123,15 @@ it.
       dependency change.
 - [ ] **Placement.** New documents follow the placement rules in the
       [documentation map](README.md).
+
+## 6. Review
+
+- [ ] **Independent review.** A reviewer other than the author read the diff
+      against §1-§5 and the [review standard](review-standard.md). An agent
+      reviewer runs in a fresh context that did not write the change; when the
+      human is the only maintainer, the agent is that reviewer.
+- [ ] **Recorded approval.** A human approval is recorded, naming the issue and
+      diff reviewed, the commands run, what was not verified, and any residual
+      risk. Agent review alone does not clear the change.
+- [ ] **Open findings.** Every `blocking:` or `issue:` finding is resolved or
+      answered, and no review round is left without a decision.

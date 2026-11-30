@@ -1,4 +1,4 @@
-<!-- The definition of done is docs/definition-of-done.md. Do not restate it. -->
+<!-- The definition of done is docs/definition-of-done.md and review follows docs/review-standard.md. Do not restate either. -->
 
 ## What and why
 

@@ -4,6 +4,7 @@
   pull requests
 - **Related:** [Go coding standard](coding-standard.md),
   [definition of done](definition-of-done.md),
+  [review standard](review-standard.md),
   [documentation map](README.md)
 - **Agent entry point:** [AGENTS.md](../AGENTS.md)
 
@@ -63,6 +64,7 @@ Delete a document when its fact moves or dies. Git keeps the history;
 | Cap, timeout, or default | [`limits.md`](limits.md) owns the published value; name the code constant beside it |
 | Go practice | [`coding-standard.md`](coding-standard.md) |
 | Completion gate | [`definition-of-done.md`](definition-of-done.md) |
+| Review procedure and approval | [`review-standard.md`](review-standard.md) |
 | Branch, CI, tag, release | [`ci-release.md`](ci-release.md) |
 | Bug or feature request | GitHub issue form |
 | Security scope, supported versions, and reporting | [`SECURITY.md`](../SECURITY.md) |
@@ -232,7 +234,9 @@ asks four questions and links the definition of done instead of restating it:
    concurrency. `None` is a valid answer.
 
 Keep it under 20 lines. One concern per pull request. Do not paste a passing
-log; paste the command and the one-line result.
+log; paste the command and the one-line result. The review that clears it
+follows the [review standard](review-standard.md#7-approval-and-merge): the body
+is the author's claim, and the approval records the reviewer's evidence.
 
 ## Sources
 
