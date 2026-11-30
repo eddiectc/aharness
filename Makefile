@@ -64,15 +64,16 @@ dod: docs-check fmt-check vet lint test build vuln
 # definitions resolve, no em dash (U+2014) outside a code fence, the §4 file
 # caps hold, every reference document has an index entry, and docs/plans and
 # docs/research stay retired. The caps and the no-em-dash rule are
-# writing-standard §4 values; change them there and here together. The reader
-# skips fenced and inline code, unescapes a backslash and balances parentheses
-# in the destination, joins a destination that starts on the next line (one per
-# line), and drops a title or an angle-bracket wrapper; a broken one names the
-# file, the line, and the target. An http, https, or mailto target names no
-# file. The heading slug follows GitHub: lowercase, drop everything but ASCII
-# letters, digits, space, hyphen, and underscore, then turn spaces into
-# hyphens. Heading text must be unique; GitHub appends -1 to a duplicate, and
-# no reference file has one.
+# writing-standard §4 values; change them there and here together. An index
+# entry counts only outside a code fence, so a fenced example proves nothing.
+# The reader skips fenced and inline code, unescapes a backslash and balances
+# parentheses in the destination, joins a destination that starts on the next
+# line (one per line), and drops a title or an angle-bracket wrapper; a broken
+# one names the file, the line, and the target. An http, https, or mailto
+# target names no file. The heading slug follows GitHub: lowercase, drop
+# everything but ASCII letters, digits, space, hyphen, and underscore, then
+# turn spaces into hyphens. Heading text must be unique; GitHub appends -1 to
+# a duplicate, and no reference file has one.
 docs-check:
 	@for d in docs/plans docs/research; do \
 	  if [ -e "$$d" ]; then \
@@ -99,7 +100,8 @@ docs-check:
 	for f in docs/*.md; do \
 	  case "$$f" in docs/README.md) continue;; esac; \
 	  base=$${f#docs/}; \
-	  if ! grep -qF "]($$base)" docs/README.md; then \
+	  if ! awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' docs/README.md | \
+	    grep -qF "]($$base)"; then \
 	    echo "docs/README.md: no index entry for $$base" >&2; \
 	    status=1; \
 	  fi; \
@@ -110,7 +112,8 @@ docs-check:
 	    *) echo "$$f: no index rule for this directory; reference pages live in docs/ and docs/architecture/" >&2; \
 	       status=1; continue;; \
 	  esac; \
-	  if ! grep -qF "]($$base)" "$$idx"; then \
+	  if ! awk '/^[[:space:]]*(```|~~~)/{fence=!fence; next} !fence' "$$idx" | \
+	    grep -qF "]($$base)"; then \
 	    echo "$$idx: no index entry for $$base" >&2; \
 	    status=1; \
 	  fi; \
