@@ -86,8 +86,8 @@ git show f0e54f3^:docs/plans/subagent-build.md
   `SECURITY.md` 100, a reference 400;
 - every other `docs/*.md` has an entry in this index, every
   `docs/architecture/*.md` one in [architecture.md](architecture.md), and no
-  other directory holds reference pages; the entry check is a substring match,
-  so the link target itself is the proof;
+  other directory holds reference pages; the entry is a substring match over
+  the index outside its code fences, so a fenced example proves none;
 - `docs/plans/` and `docs/research/` stay retired.
 
 `make dod` runs it with the rest of the automated definition-of-done set. A
