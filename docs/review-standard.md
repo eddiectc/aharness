@@ -164,10 +164,39 @@ to a human ([2026](https://claude.com/resources/articles/code-review)).
 - Cap a pull request at three rounds
   ([Anthropic, 2026](https://www.infoq.com/news/2026/11/claude-code-review/)).
   After the third, stop line review and choose: narrow the diff, split it, or
-  take the design back to the issue. A fourth pass over the same diff repeats
-  the same findings.
+  take the design back to the issue. The cap is a cost bound, not a claim that
+  findings run out: each round costs a read of its input, and its fixes add
+  unaudited surface. A round reads one of two inputs, and they do not yield the
+  same:
+  - **Unchanged code** is a sample, not a repeat. Five independent runs of one
+    model overlapped on only 27 identified issues, and aggregating ten runs
+    lifted recall from 13.91% to 30.44%, with the return flattening past five
+    ([SWR-Bench](https://arxiv.org/abs/2509.01494), 2025). The yield is small
+    and nonzero: read an unchanged diff up to five times, aggregate the
+    findings, then decide once. Those reads are samples within one round, not
+    extra rounds, so they cost no fix attempt and no reviewed push; a host that
+    counts spend pays for each. A rerun does not confirm a verdict; it adds a
+    sample.
+  - **The fix delta** is new code, so a round on it is a first read and is
+    required. Expect it to find first-review-shaped defects: that is the fix
+    being reviewed, not the loop failing. Detection falls as interactive review
+    rounds accumulate, low-salience defects first
+    ([MCR-Bench](https://arxiv.org/abs/2608.27442), 2026), so read the delta
+    instead of relying on a later round to catch what an earlier one missed.
+- A fix is not a resolution. Reviewers accept a repair of the reported problem
+  while a surviving defect goes unnoticed
+  ([AFCRA](https://arxiv.org/abs/2610.05399), 2026), so the rewritten code is
+  read as new code, never accepted as a reply.
 - Later rounds review the new delta and any open `blocking:` or `issue:`
   finding. Do not re-read the whole diff or re-raise settled points.
+- A host that batches pushes cannot count rounds, so it counts what a round
+  spends: pick one counter - fix attempts, reviewed pushes, or spend - and hold
+  it to the cost of three rounds per pull request. Shipped reviewers stop on a
+  counter already: [Bugbot](https://cursor.com/docs/bugbot) caps its
+  commit-to-branch autofix at three attempts, and
+  [CodeRabbit](https://docs.coderabbit.ai/changelog) pauses incremental review
+  after a configured number of reviewed commits. Name the counter and its
+  budget in the host.
 - The author answers every `blocking:` or `issue:` finding with a change or a
   reason. A reply that argues without evidence is not a resolution.
 - Technical facts overrule preference, the owning reference decides, and a style
@@ -257,3 +286,8 @@ commit; a revert is not a review.
 | [These Aren't the Reviews You're Looking For](https://arxiv.org/abs/2605.02273) (2026) | agent review is not human oversight |
 | [When AI Teammates Meet Code Review](https://arxiv.org/abs/2602.19441) (2026) | engagement and size predict merge |
 | [LLMs Cannot Self-Correct Reasoning Yet](https://arxiv.org/abs/2310.01798) (2023; ICLR 2024) | a fresh-context reviewer, not a self-check |
+| [SWR-Bench](https://arxiv.org/abs/2509.01494) (2025) | reruns sample: 27 shared issues over five runs, recall 13.91% to 30.44% at ten, diminishing past five |
+| [MCR-Bench](https://arxiv.org/abs/2608.27442) (2026) | detection falls across interactive rounds; low-salience defects missed first |
+| [AFCRA](https://arxiv.org/abs/2610.05399) (2026) | a repaired finding leaves a surviving defect |
+| [Bugbot](https://cursor.com/docs/bugbot) (2026-11) | autofix on the PR branch capped at three attempts per pull request |
+| [CodeRabbit](https://docs.coderabbit.ai/changelog) | incremental review pauses after five reviewed commits |
