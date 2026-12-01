@@ -286,10 +286,29 @@ commit; a revert is not a review.
 - Turn every escaped defect into a regression test, and every finding a machine
   could have caught into a lint rule, test, or gate. One review then enforces
   itself.
-- When a host tunes an agent reviewer, evaluate it offline against past pull
-  requests and incidents, with precision and recall separated by severity. A
-  single aggregate score hides the trade-off
-  ([ReviewBench, 2026](https://github.blog/ai-and-ml/github-copilot/reviewbench-an-open-benchmark-for-ai-code-review/)).
+- Expect an agent reviewer to find no more than about a third of known defects
+  at a few percent precision on a full pull request, so its output is a
+  candidate list, not a defect count: recall is 18-33% at 3-5% precision
+  ([CR-Bench](https://arxiv.org/abs/2603.11078), 2026), and the best systems
+  reach 33.0-33.7% of known defects, single-shot 28.9%, against 8.1% for a
+  shipped commercial reviewer ([CR-Bench v2](https://arxiv.org/abs/2611.02566),
+  2026). Across 1,000 full pull requests, half of them defect-free, the best
+  single-pass configuration scores F1 19.4%
+  ([SWR-Bench](https://arxiv.org/abs/2509.01494), 2025). An empty result is
+  therefore weak evidence, and findings every round are not evidence of a
+  broken reviewer either: in the wild, developers accept 36.4% of agent
+  findings, discuss 7.3%, and reject 56.3%
+  ([CodeRabbit in the wild](https://arxiv.org/abs/2607.03316), 2026). That is
+  why §5 caps a review at ten findings and §6 caps a pull request at three
+  rounds: the caps bound the noise, they do not measure the reviewer.
+- Severity is where the detection signal is: the strongest single-shot agent
+  detects 37.5% of high-severity defects against 20.5% of low-severity ones,
+  and self-reflection lifts that to 45.8% and 25.6%
+  ([CR-Bench v2](https://arxiv.org/abs/2611.02566), 2026). §5 keeps the severe
+  end of that list, because only `blocking:` and `issue:` stop a merge. When a
+  host tunes an agent reviewer, evaluate it offline against past pull requests
+  and incidents, with precision and recall separated by severity: a single
+  aggregate score hides the trade-off.
 
 ## Sources
 
@@ -301,15 +320,17 @@ commit; a revert is not a review.
 | [Linux kernel AI coding assistants](https://docs.kernel.org/process/coding-assistants.html) | no agent sign-off, human responsibility, verify before reporting |
 | [Anthropic Code Review](https://claude.com/resources/articles/code-review) (2026) | AI review will not approve; findings scale with size |
 | [Anthropic review process](https://www.infoq.com/news/2026/11/claude-code-review/) (2026) | three-round cap, delta-only rounds, risk-tiered approval |
-| [ReviewBench](https://github.blog/ai-and-ml/github-copilot/reviewbench-an-open-benchmark-for-ai-code-review/) (2026) | precision and recall trade-off, severity slices, measurement |
+| [CR-Bench](https://arxiv.org/abs/2603.11078) (2026) | agent recall 18-33% at precision 3-5% on full pull requests |
+| [CR-Bench v2](https://arxiv.org/abs/2611.02566) (2026) | a third of known defects at best, 8.1% for a shipped reviewer; high severity detected more often than low |
 | [These Aren't the Reviews You're Looking For](https://arxiv.org/abs/2605.02273) (2026) | agent review is not human oversight |
 | [When AI Teammates Meet Code Review](https://arxiv.org/abs/2602.19441) (2026) | engagement and size predict merge |
 | [When Can LLMs Actually Correct Their Own Mistakes?](https://arxiv.org/abs/2406.01297) (2024; TACL) | prompted self-correction needs reliable external feedback; a self-check is not a review |
 | [Is Self-Repair a Silver Bullet for Code Generation?](https://arxiv.org/abs/2306.09896) (2023; ICLR 2024) | self-repair of code: gains often modest or absent once repair cost is counted; bottlenecked by feedback on its own code |
 | [Cross-Context Review](https://arxiv.org/abs/2603.12123) (2026; preprint) | a second same-session pass scores below a fresh one; one fresh pass is not measurably better than one same-session pass; direction only, magnitudes soft |
 | [When Does a Second Model Help?](https://arxiv.org/abs/2610.01471) (2026; preprint) | cross-model findings overlap less; a mixed pair covers more, but not significantly more than two top-tier cross-model reviews; a weaker second model scores no higher |
-| [SWR-Bench](https://arxiv.org/abs/2509.01494) (2025) | reruns sample: 27 shared issues over five runs, recall 13.91% to 30.44% at ten, diminishing past five |
+| [SWR-Bench](https://arxiv.org/abs/2509.01494) (2025) | best full pull request F1 19.4% over 1,000 PRs, half defect-free; reruns sample: 27 shared issues over five runs, recall 13.91% to 30.44% at ten, diminishing past five |
 | [MCR-Bench](https://arxiv.org/abs/2608.27442) (2026) | detection falls across interactive rounds; low-salience defects missed first |
 | [AFCRA](https://arxiv.org/abs/2610.05399) (2026) | a repaired finding leaves a surviving defect |
 | [Bugbot](https://cursor.com/docs/bugbot) (2026-11) | autofix on the PR branch capped at three attempts per pull request |
 | [CodeRabbit](https://docs.coderabbit.ai/changelog) | incremental review pauses after five reviewed commits |
+| [CodeRabbit in the wild](https://arxiv.org/abs/2607.03316) (2026) | most agent findings rejected: 36.4% accepted, 7.3% discussed, 56.3% rejected; 58.0% of rejections invalid, the rest valid but misaligned |
