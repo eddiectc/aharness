@@ -51,9 +51,27 @@ is the writing standard's first preference
 - An agent does not approve, and an agent reviewer MUST start in a fresh
   context that did not write the change: it reads the issue, the diff, and the
   owning reference from the repository, not the authoring transcript. A
-  self-check inside the authoring session is not a review; models do not
-  reliably self-correct without external feedback in reasoning tasks (Huang et
-  al., 2023).
+  self-check inside the authoring session is not a review: prompted models do
+  not reliably correct their own output without external feedback (Kamoi et
+  al., 2024), and self-repair of code, once repair cost is counted, yields
+  gains that are often modest or absent: it is bottlenecked by the model's
+  ability to provide feedback on its own code (Olausson et al., 2023).
+- The evidence supports the second look, not the first: a second review in the
+  authoring session scores well below a fresh-context one (F1 21.7% vs 28.6%;
+  Holm-adjusted p=0.004), while a single fresh-context review is not measurably
+  better than a single same-session review (28.6% vs 27.1%; Holm-adjusted
+  p=0.26) ([Cross-Context Review](https://arxiv.org/abs/2603.12123), 2026).
+  Fresh context is necessary for a second look, not sufficient for a better
+  first one.
+- Where a host runs a second agent reviewer (not a §6 rerun), that reviewer
+  SHOULD differ in model as well as context: same-model sessions overlap on
+  52-62% of their findings, against 37-46% across models, and one fresh-context
+  call plus one cross-model call matched 56.7% of planted errors against 42.7%
+  for two fresh-context calls
+  ([Cross-Model Review](https://arxiv.org/abs/2610.01471), 2026). A second
+  model weaker than the first is no better than one same-session review (27.0%
+  vs 27.1%). The source cannot separate model difference from reviewer
+  capability.
 - A human approves every merge, and the approval is recorded as a comment. A
   formal GitHub review also counts when a second human can give one. The
   maintainer may be the author, because GitHub does not let an author approve
@@ -262,8 +280,9 @@ commit; a revert is not a review.
 ## 9. Review quality
 
 - Measure escaped defects and reverts, the share of findings the author
-  addressed, rounds to merge, and time to first review. Comment count and
-  approval rate are not quality.
+  addressed, rounds to merge, time to first review, and whether the reviewer's
+  model differs from the authoring model. Comment count and approval rate are
+  not quality.
 - Turn every escaped defect into a regression test, and every finding a machine
   could have caught into a lint rule, test, or gate. One review then enforces
   itself.
@@ -285,7 +304,10 @@ commit; a revert is not a review.
 | [ReviewBench](https://github.blog/ai-and-ml/github-copilot/reviewbench-an-open-benchmark-for-ai-code-review/) (2026) | precision and recall trade-off, severity slices, measurement |
 | [These Aren't the Reviews You're Looking For](https://arxiv.org/abs/2605.02273) (2026) | agent review is not human oversight |
 | [When AI Teammates Meet Code Review](https://arxiv.org/abs/2602.19441) (2026) | engagement and size predict merge |
-| [LLMs Cannot Self-Correct Reasoning Yet](https://arxiv.org/abs/2310.01798) (2023; ICLR 2024) | a fresh-context reviewer, not a self-check |
+| [When Can LLMs Actually Correct Their Own Mistakes?](https://arxiv.org/abs/2406.01297) (2024; TACL) | prompted self-correction needs reliable external feedback; a self-check is not a review |
+| [Is Self-Repair a Silver Bullet for Code Generation?](https://arxiv.org/abs/2306.09896) (2023; ICLR 2024) | self-repair of code: gains often modest or absent once repair cost is counted; bottlenecked by feedback on its own code |
+| [Cross-Context Review](https://arxiv.org/abs/2603.12123) (2026; preprint) | a second same-session pass scores below a fresh one; one fresh pass is not measurably better than one same-session pass; direction only, magnitudes soft |
+| [When Does a Second Model Help?](https://arxiv.org/abs/2610.01471) (2026; preprint) | cross-model findings overlap less; a mixed pair covers more, but not significantly more than two top-tier cross-model reviews; a weaker second model scores no higher |
 | [SWR-Bench](https://arxiv.org/abs/2509.01494) (2025) | reruns sample: 27 shared issues over five runs, recall 13.91% to 30.44% at ten, diminishing past five |
 | [MCR-Bench](https://arxiv.org/abs/2608.27442) (2026) | detection falls across interactive rounds; low-salience defects missed first |
 | [AFCRA](https://arxiv.org/abs/2610.05399) (2026) | a repaired finding leaves a surviving defect |
