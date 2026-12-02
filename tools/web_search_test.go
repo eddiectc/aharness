@@ -479,7 +479,7 @@ func TestParseSearXNGURL(t *testing.T) {
 		"http://search.example.com",
 		"http://0.0.0.0:8080",
 		"https://search.example.com:bad",
-		"https://search.example.com/" + strings.Repeat("a", maxSearchURLBytes),
+		"https://search.example.com/" + strings.Repeat("a", MaxSearchURLBytes),
 	}
 	for _, raw := range invalid {
 		t.Run(raw, func(t *testing.T) {

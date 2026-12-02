@@ -8,6 +8,15 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `tools.MaxWebURLBytes`, `tools.MaxWebKeyBytes`, and `tools.MaxSearchURLBytes`
+  are exported, so a host can compare its own documented web caps to the SDK
+  constant instead of copying the value. The values are unchanged - 8 KiB for a
+  `web_fetch` URL or provider endpoint, 4 KiB for a provider key, and 8 KiB for
+  a SearXNG base URL - and [limits.md](docs/limits.md) states all three beside
+  the exported names.
+
 ## [v0.9.0] - 2026-11-28
 
 This is a minor release with three additive public-surface changes and two

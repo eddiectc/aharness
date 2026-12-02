@@ -27,8 +27,12 @@ const (
 	// WebTimeoutMax is the largest accepted web_timeout.
 	WebTimeoutMax = 120 * time.Second
 
-	maxWebURLBytes        = 8 << 10
-	maxWebKeyBytes        = 4 << 10
+	// MaxWebURLBytes is the largest accepted web_fetch URL and provider
+	// endpoint. A longer value is rejected before it is parsed.
+	MaxWebURLBytes = 8 << 10
+	// MaxWebKeyBytes is the largest accepted web_fetch provider key.
+	MaxWebKeyBytes = 4 << 10
+
 	maxWebBodyBytes       = 2 << 20
 	maxWebProviderBytes   = 16 << 20
 	maxWebOutputBytes     = 60 << 10
@@ -100,8 +104,8 @@ func ParseWebFetchURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) > maxWebURLBytes {
-		return "", fmt.Errorf("invalid web fetch URL: %d bytes exceeds the %d-byte limit", len(raw), maxWebURLBytes)
+	if len(raw) > MaxWebURLBytes {
+		return "", fmt.Errorf("invalid web fetch URL: %d bytes exceeds the %d-byte limit", len(raw), MaxWebURLBytes)
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -155,8 +159,8 @@ func ValidateWebFetchConfig(provider, endpoint, key string) error {
 
 // ValidateWebFetchKey checks an optional provider bearer token.
 func ValidateWebFetchKey(key string) error {
-	if len(key) > maxWebKeyBytes {
-		return fmt.Errorf("invalid web fetch key: %d bytes exceeds the %d-byte limit", len(key), maxWebKeyBytes)
+	if len(key) > MaxWebKeyBytes {
+		return fmt.Errorf("invalid web fetch key: %d bytes exceeds the %d-byte limit", len(key), MaxWebKeyBytes)
 	}
 	if hasControl(key) {
 		return fmt.Errorf("invalid web fetch key: control characters are not allowed")

@@ -22,6 +22,9 @@ const (
 	// body. It is fixed for v1; do not make it configurable without a plan.
 	SearchTimeout = 15 * time.Second
 
+	// MaxSearchURLBytes is the largest accepted SearXNG base URL.
+	MaxSearchURLBytes = 8 << 10
+
 	defaultSearchResultCount = 5
 	maxSearchResultCount     = 10
 	maxSearchQueryBytes      = 2 << 10
@@ -30,7 +33,6 @@ const (
 	maxSearchResponseBytes   = 2 << 20
 	maxSearchOutputBytes     = 60 << 10
 	maxSearchSnippetRunes    = 1200
-	maxSearchURLBytes        = 8 << 10
 	maxUnresponsiveRunes     = 200
 )
 
@@ -92,8 +94,8 @@ func ParseSearXNGURL(raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
-	if len(raw) > maxSearchURLBytes {
-		return "", fmt.Errorf("invalid SearXNG URL: %d bytes exceeds the %d-byte limit", len(raw), maxSearchURLBytes)
+	if len(raw) > MaxSearchURLBytes {
+		return "", fmt.Errorf("invalid SearXNG URL: %d bytes exceeds the %d-byte limit", len(raw), MaxSearchURLBytes)
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
