@@ -8,6 +8,12 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.10.0] - 2026-12-02
+
+This is a minor release with one additive public-surface change. Nothing is
+removed or renamed, the session schema stays `2`, the toolset stays
+`toolset-v3`, the prompt template is unchanged, and `go.mod` is unchanged.
+
 ### Added
 
 - `tools.MaxWebURLBytes`, `tools.MaxWebKeyBytes`, and `tools.MaxSearchURLBytes`
