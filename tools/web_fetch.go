@@ -106,8 +106,8 @@ func parseWebFetchTarget(raw string) (*url.URL, error) {
 	if raw == "" {
 		return nil, errors.New("url is required")
 	}
-	if len(raw) > maxWebURLBytes {
-		return nil, fmt.Errorf("url is %d bytes; the limit is %d", len(raw), maxWebURLBytes)
+	if len(raw) > MaxWebURLBytes {
+		return nil, fmt.Errorf("url is %d bytes; the limit is %d", len(raw), MaxWebURLBytes)
 	}
 	if !utf8.ValidString(raw) {
 		return nil, errors.New("url must be valid UTF-8")

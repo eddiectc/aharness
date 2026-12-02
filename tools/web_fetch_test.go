@@ -68,7 +68,7 @@ func TestParseWebFetchTarget(t *testing.T) {
 		"https:///path":                  "host",
 		"https://user:pass@example.com/": "userinfo",
 		"https://example.com/a\x00b":     "control",
-		"https://example.com/" + strings.Repeat("a", maxWebURLBytes): "limit",
+		"https://example.com/" + strings.Repeat("a", MaxWebURLBytes): "limit",
 		"https://example.com/\xff":                                   "UTF-8",
 	}
 	for raw, want := range bad {

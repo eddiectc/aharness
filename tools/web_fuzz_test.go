@@ -75,7 +75,7 @@ func FuzzWebURL(f *testing.F) {
 		if hasControl(raw) {
 			t.Fatalf("accepted control characters")
 		}
-		if len(raw) > maxWebURLBytes {
+		if len(raw) > MaxWebURLBytes {
 			t.Fatalf("accepted an oversized URL")
 		}
 	})
