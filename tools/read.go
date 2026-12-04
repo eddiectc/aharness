@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -101,6 +103,11 @@ func (r *Registry) readCappedFile(path string, limit int64) ([]byte, error) {
 func (r *Registry) readFile(path string, offset, limit int) Result {
 	data, err := r.readCappedFile(path, maxReadFileBytes)
 	if err != nil {
+		// A miss is the one failure the model can correct from the result, so
+		// name the caller's path and the entries that are actually there.
+		if errors.Is(err, os.ErrNotExist) {
+			return Failure(CodeNotFound, sanitizeUTF8(r.ws.notFoundMessage(path)))
+		}
 		return errorResult(err)
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {

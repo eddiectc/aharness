@@ -114,6 +114,92 @@ func (w *Workspace) checkResolved(rel string) error {
 	return nil
 }
 
+// maxNotFoundEntries bounds the ancestor entries a miss reports.
+const maxNotFoundEntries = 10
+
+// notFoundMessage names a missing path in the caller's spelling and, when the
+// nearest existing ancestor directory can be listed, up to maxNotFoundEntries
+// sorted workspace-relative entries. It echoes the caller's spelling instead of
+// substituting the resolved absolute host path, never names a .git entry, and
+// states when more entries exist. A path outside the workspace, or an ancestor
+// that cannot be listed, gets the plain miss.
+func (w *Workspace) notFoundMessage(p string) string {
+	missing := p + ": no such file or directory"
+	rel, err := w.rel(p)
+	if err != nil {
+		return missing
+	}
+	dir := filepath.Dir(rel)
+	for {
+		info, statErr := w.root.Stat(dir)
+		if statErr == nil && info.IsDir() {
+			hint := w.entryHint(dir)
+			if hint == "" {
+				return missing
+			}
+			return missing + "; " + hint
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
+}
+
+// entryHint lists the lexicographically first maxNotFoundEntries sorted
+// workspace-relative entries from one existing directory. It skips .git and
+// returns "" when the directory cannot be opened or holds no reportable entry.
+// The directory is read in batches and only the smallest names are retained, so
+// a huge directory does not allocate every name yet the list is still the sorted
+// head of the directory rather than a directory-order sample.
+func (w *Workspace) entryHint(dir string) string {
+	f, err := w.root.Open(dir)
+	if err != nil {
+		return ""
+	}
+	defer f.Close() //nolint:errcheck
+	const batch = 128
+	var names []string
+	seen := 0
+	for {
+		entries, readErr := f.ReadDir(batch)
+		for _, entry := range entries {
+			if entry.Name() == ".git" {
+				continue
+			}
+			seen++
+			names = append(names, filepath.Join(dir, sanitizeUTF8(entry.Name())))
+		}
+		if len(names) > maxNotFoundEntries {
+			sort.Strings(names)
+			names = names[:maxNotFoundEntries]
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return ""
+		}
+		if len(entries) == 0 {
+			break
+		}
+	}
+	if seen == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	where := "the workspace root"
+	if dir != "." {
+		where = dir
+	}
+	hint := "entries in " + where + ": " + strings.Join(names, ", ")
+	if seen > maxNotFoundEntries {
+		hint += "; more entries not shown"
+	}
+	return hint
+}
+
 // lstatComponents checks every component of rel with Lstat, rejecting
 // symlinks and non-directory parents. A missing final component is reported as
 // os.ErrNotExist; a missing parent is reported as an error instead.

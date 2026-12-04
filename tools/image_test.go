@@ -240,8 +240,12 @@ func TestReadImageMissingAndContainment(t *testing.T) {
 	r, dir := newTestRegistry(t)
 	mustWriteFile(t, dir, "a.png", solidPNG(t, 8, 8))
 
-	if res := executeArgs(t, r, "read_image", map[string]any{"path": "absent.png"}); res.Code != CodeNotFound {
+	res := executeArgs(t, r, "read_image", map[string]any{"path": "absent.png"})
+	if res.Code != CodeNotFound {
 		t.Errorf("missing file code = %s, want %s", res.Code, CodeNotFound)
+	}
+	if strings.Contains(res.Error, "entries in") {
+		t.Errorf("read_image inherited the read_file miss hint: %q", res.Error)
 	}
 	if res := executeArgs(t, r, "read_image", map[string]any{"path": "../escape.png"}); res.Code != CodeOutsideWorkspace {
 		t.Errorf("escape code = %s, want %s", res.Code, CodeOutsideWorkspace)

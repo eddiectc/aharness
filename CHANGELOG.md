@@ -8,6 +8,15 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `read_file` reports a miss as `not_found` with the path exactly as the caller
+  sent it - a relative path no longer becomes the resolved absolute `lstat`
+  path - plus a bounded, sorted list of workspace-relative entries from the
+  nearest existing ancestor directory, so a typo can be corrected from the
+  result. The hint skips `.git`, states when the list was cut at ten entries,
+  and changes no other tool's result.
+
 ## [v0.10.0] - 2026-12-02
 
 This is a minor release with one additive public-surface change. Nothing is

@@ -485,6 +485,207 @@ func TestReadFileSymlinks(t *testing.T) {
 	}
 }
 
+func TestReadFileNotFoundNamesAncestorEntries(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	mustWriteFile(t, dir, "data/runs/R1/plan.json", []byte("{}\n"))
+	mustWriteFile(t, dir, "data/runs/R1/final.md", []byte("# x\n"))
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": "data/runs/R1/plna.json"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	for _, want := range []string{
+		"data/runs/R1/plna.json",
+		"data/runs/R1/final.md",
+		"data/runs/R1/plan.json",
+	} {
+		if !strings.Contains(res.Error, want) {
+			t.Errorf("error = %q, want it to name %q", res.Error, want)
+		}
+	}
+	if strings.Contains(res.Error, dir) {
+		t.Errorf("error = %q, names the absolute workspace %q", res.Error, dir)
+	}
+	final := strings.Index(res.Error, "data/runs/R1/final.md")
+	plan := strings.Index(res.Error, "data/runs/R1/plan.json")
+	if final < 0 || plan < 0 || final > plan {
+		t.Errorf("error = %q, entries are not sorted", res.Error)
+	}
+}
+
+func TestReadFileNotFoundReportsNearestExistingAncestor(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	mustWriteFile(t, dir, "data/runs/keep.txt", []byte("keep\n"))
+	mustWriteFile(t, dir, "data/runs/R1/plan.json", []byte("{}\n"))
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": "data/runs/R9/plan.json"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	if !strings.Contains(res.Error, "entries in data/runs:") {
+		t.Errorf("error = %q, want entries from the nearest existing ancestor data/runs", res.Error)
+	}
+	if !strings.Contains(res.Error, "data/runs/keep.txt") {
+		t.Errorf("error = %q, want the data/runs entry data/runs/keep.txt", res.Error)
+	}
+	if strings.Contains(res.Error, "data/runs/R1/plan.json") {
+		t.Errorf("error = %q, lists entries below the nearest existing ancestor", res.Error)
+	}
+}
+
+func TestReadFileNotFoundCapsAncestorEntries(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	for i := range 12 {
+		mustWriteFile(t, dir, fmt.Sprintf("many/f%02d.txt", i), []byte("x\n"))
+	}
+	mustWriteFile(t, dir, "many/.git/config", []byte("secret\n"))
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": "many/missing.txt"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	if got := strings.Count(res.Error, "many/f"); got != 10 {
+		t.Errorf("error names %d entries, want %d: %q", got, 10, res.Error)
+	}
+	if !strings.Contains(res.Error, "more entries not shown") {
+		t.Errorf("error = %q, want an omission marker past the cap", res.Error)
+	}
+	if strings.Contains(res.Error, ".git") {
+		t.Errorf("error = %q, names a protected .git entry", res.Error)
+	}
+
+	for i := range 10 {
+		mustWriteFile(t, dir, fmt.Sprintf("ten/f%02d.txt", i), []byte("x\n"))
+	}
+	res = executeArgs(t, r, "read_file", map[string]any{"path": "ten/missing.txt"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss at cap) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	if got := strings.Count(res.Error, "ten/f"); got != 10 {
+		t.Errorf("error names %d entries, want %d: %q", got, 10, res.Error)
+	}
+	if strings.Contains(res.Error, "more entries not shown") {
+		t.Errorf("error = %q, claims an omission at the cap", res.Error)
+	}
+
+	for i := range 10 {
+		mustWriteFile(t, dir, fmt.Sprintf("tengit/f%02d.txt", i), []byte("x\n"))
+	}
+	mustWriteFile(t, dir, "tengit/.git/config", []byte("secret\n"))
+	res = executeArgs(t, r, "read_file", map[string]any{"path": "tengit/missing.txt"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss at cap with .git) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	if got := strings.Count(res.Error, "tengit/f"); got != 10 {
+		t.Errorf("error names %d entries, want %d: %q", got, 10, res.Error)
+	}
+	if strings.Contains(res.Error, "more entries not shown") {
+		t.Errorf("error = %q, claims an omission although .git is the only extra entry", res.Error)
+	}
+	if strings.Contains(res.Error, ".git") {
+		t.Errorf("error = %q, names a protected .git entry", res.Error)
+	}
+}
+
+func TestReadFileNotFoundSortsBeforeCapping(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	// Create the z names first and enough of them to fill more than one batch,
+	// so a directory-order sample would miss the a names that must sort first.
+	for i := range 200 {
+		mustWriteFile(t, dir, fmt.Sprintf("mixed/z%03d.txt", i), []byte("x\n"))
+	}
+	for i := range 200 {
+		mustWriteFile(t, dir, fmt.Sprintf("mixed/a%03d.txt", i), []byte("x\n"))
+	}
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": "mixed/missing.txt"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	for i := range 10 {
+		want := fmt.Sprintf("mixed/a%03d.txt", i)
+		if !strings.Contains(res.Error, want) {
+			t.Errorf("error = %q, want the sorted head to name %q", res.Error, want)
+		}
+	}
+	if strings.Contains(res.Error, "mixed/z") {
+		t.Errorf("error = %q, names a later entry instead of the sorted head", res.Error)
+	}
+	if !strings.Contains(res.Error, "more entries not shown") {
+		t.Errorf("error = %q, want an omission marker past the cap", res.Error)
+	}
+}
+
+func TestReadFileNotFoundWithoutEntries(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	if err := os.MkdirAll(filepath.Join(dir, "empty"), 0o755); err != nil {
+		t.Fatalf("create empty directory: %v", err)
+	}
+	mustWriteFile(t, dir, "onlygit/.git/config", []byte("secret\n"))
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{"empty", "empty/missing.txt"},
+		{"only git", "onlygit/missing.txt"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := executeArgs(t, r, "read_file", map[string]any{"path": tc.path})
+			if res.OK || res.Code != CodeNotFound {
+				t.Fatalf("read_file(%q) = ok=%v code=%s, want not_found (error %q)", tc.path, res.OK, res.Code, res.Error)
+			}
+			if strings.Contains(res.Error, "entries in") {
+				t.Errorf("error = %q, want the plain miss when there is nothing to list", res.Error)
+			}
+			if strings.Contains(res.Error, ".git") {
+				t.Errorf("error = %q, names a protected .git entry", res.Error)
+			}
+		})
+	}
+}
+
+func TestReadFileNotFoundEchoesAbsoluteCallerPath(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	mustWriteFile(t, dir, "data/plan.json", []byte("{}\n"))
+	path := filepath.Join(dir, "data", "plna.json")
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": path})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(%q) = ok=%v code=%s, want not_found (error %q)", path, res.OK, res.Code, res.Error)
+	}
+	if !strings.Contains(res.Error, path) {
+		t.Errorf("error = %q, want the caller's spelling %q", res.Error, path)
+	}
+	if !strings.Contains(res.Error, "data/plan.json") {
+		t.Errorf("error = %q, want the workspace-relative hint data/plan.json", res.Error)
+	}
+}
+
+func TestReadFileNotFoundHintStaysInWorkspace(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	mustWriteFile(t, dir, "keep.txt", []byte("keep\n"))
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret\n"), 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "escape")); err != nil {
+		t.Fatalf("symlink escape: %v", err)
+	}
+
+	res := executeArgs(t, r, "read_file", map[string]any{"path": "escape/missing.txt"})
+	if res.OK || res.Code != CodeNotFound {
+		t.Fatalf("read_file(miss through escape) = ok=%v code=%s, want not_found (error %q)", res.OK, res.Code, res.Error)
+	}
+	if strings.Contains(res.Error, "secret.txt") {
+		t.Errorf("error = %q, names an entry outside the workspace", res.Error)
+	}
+	if !strings.Contains(res.Error, "entries in the workspace root:") {
+		t.Errorf("error = %q, want the workspace root hint", res.Error)
+	}
+}
+
 func TestReadFileAbsolutePathInsideWorkspace(t *testing.T) {
 	r, dir := newTestRegistry(t)
 	path := mustWriteFile(t, dir, "absolute.txt", []byte("absolute\n"))
