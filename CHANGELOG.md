@@ -8,6 +8,12 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.10.1] - 2026-12-04
+
+This is a patch release with one fix. Nothing is removed or renamed, the
+session schema stays `2`, the toolset stays `toolset-v3`, the prompt template
+is unchanged, and `go.mod` is unchanged.
+
 ### Fixed
 
 - `read_file` reports a miss as `not_found` with the path exactly as the caller
