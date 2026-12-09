@@ -46,6 +46,7 @@ that owns the value; the package source is authoritative when the two disagree.
 | Streaming retry | only before the first display delta | A retry after output would duplicate stdout and could duplicate tool calls. |
 | Context-overflow retry | 1 | Rebuilds against 90% of the failed per-call input limit. |
 | Consecutive output-length stops | 2 | Two `length` responses without a tool round stop with `token_limit`. |
+| Unfinished-checklist nudge | 1 per streak | A tool-call-free `stop` with any todo item not `completed` appends one `user_message` with source `todo-hint` and continues; a tool round resets the streak and a second consecutive stop terminates `completed`. |
 | Repeated-failure thresholds | hint at 3, stop at 5 | Same tool, canonical arguments (the display-only `intent` is ignored), and result code. |
 | Retained verbatim turns | 4 (`retainedTurns`) | Most recent model-response turns in the projection. |
 | Token estimate | `ceil(bytes/4) + 8/message + 16/tool schema` (`bytesPerTokenBits`, `tokensPerMessage`, `tokensPerTool`) | Conservative; provider usage is authoritative for totals. |

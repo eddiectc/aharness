@@ -138,7 +138,7 @@ func (b *historyBuilder) add(ev session.Event) error {
 		switch data.Source {
 		case sourceInterruptHint:
 			b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeInterrupt, Run: b.run, Turn: ev.Turn, Text: text, Source: data.Source})
-		case sourceContinuationHint, sourceStuckHint:
+		case sourceContinuationHint, sourceStuckHint, sourceTodoHint:
 			b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeWarning, Run: b.run, Turn: ev.Turn, Text: text, Source: data.Source})
 		default:
 			b.append(HistoryItem{Kind: HistoryUser, Run: b.run, Turn: ev.Turn, Source: data.Source, Text: text})

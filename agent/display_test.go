@@ -317,11 +317,13 @@ func TestDisplayToolCompletedCarriesDetails(t *testing.T) {
 		{resp: model.Response{Text: "done", FinishReason: model.FinishStop}},
 	}}
 	ts := &fakeToolset{exec: func(context.Context, string, json.RawMessage) tools.Result {
+		// A finished checklist keeps the loop from appending a todo hint, for
+		// which this display test scripts no extra response.
 		return tools.Result{
 			OK:      true,
 			Code:    tools.CodeOK,
-			Output:  "Todo list updated\n[~] write tests\n",
-			Details: json.RawMessage(`{"items":[{"content":"write tests","status":"in_progress"}]}`),
+			Output:  "Todo list updated\n[x] write tests\n",
+			Details: json.RawMessage(`{"items":[{"content":"write tests","status":"completed"}]}`),
 		}
 	}}
 	if _, res, err := runTask(t, cfg, comp, ts); err != nil || res.Status != StopCompleted {

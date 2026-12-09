@@ -52,13 +52,19 @@ normative for §4.
    over 1 MiB is `protocol_error` before any tool executes.
 8. If there are no tool calls, act on the normalized finish reason: `stop` (or
    absent) consumes any steering line already pending and continues if one was
-   appended, otherwise terminates with `completed`; `length` appends a
-   `user_message` with source `continuation-hint` and continues, but a second
-   consecutive `length` response without tool calls terminates with
-   `token_limit`; `content_filter` terminates with `provider_error`; any other
-   value terminates with `protocol_error`. A host operation interruption of the
-   model call appends `interrupt` and a `user_message` with source
-   `interrupt-hint`, then continues without counting a turn.
+   appended; otherwise it reads the checklist with `agent.RestoreTodo` and, when
+   any item is not `completed`, appends one `user_message` with source
+   `todo-hint` naming the open count and the `in_progress` item when one exists,
+   then continues.
+   A tool round resets that one-nudge bound, so a second consecutive `stop`
+   without a tool call terminates with `completed`, as does a stop with no
+   checklist or with every item completed. `length` appends a `user_message` with
+   source `continuation-hint` and continues, but a second consecutive `length`
+   response without tool calls terminates with `token_limit`; `content_filter`
+   terminates with `provider_error`; any other value terminates with
+   `protocol_error`. A host operation interruption of the model call appends
+   `interrupt` and a `user_message` with source `interrupt-hint`, then continues
+   without counting a turn.
 9. Before executing, reject a response with missing or duplicate tool-call IDs
    (`protocol_error`, Section 8). For each tool call, in response order: resolve
    the tool, validate arguments, execute with a timeout, append exactly one
