@@ -315,17 +315,25 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 				return false, nil
 			}
 			// The log is the durable evidence that the task is unfinished, so
-			// consult it before accepting the stop. One nudge per streak keeps
-			// a model that keeps replying without a tool call bounded.
-			if !st.todoNudged {
-				if hint, ok := todoHintText(RestoreTodo(r.store.Events())); ok {
-					st.todoNudged = true
-					if err := r.recordUserMessage(turn, hint, sourceTodoHint, 0); err != nil {
-						res.Err = err
-						return r.finishTerminal(res, st, StopInternalError, "failed to record the todo hint")
+			// consult it before accepting the stop. A streak of tool-free
+			// stops appends at most maxTodoHints hints; the next stop ends
+			// stuck instead of completed while the checklist names open
+			// work, so a model that only ever announces intent cannot
+			// recreate a false completion.
+			if hint, ok := todoHintText(RestoreTodo(r.store.Events()), st.todoStreak+1); ok {
+				st.todoStreak++
+				if st.todoStreak > maxTodoHints {
+					if lerr := r.recordLimit(st.turns, limitUnfinishedTodo, maxTodoHints+1, int64(st.todoStreak)); lerr != nil {
+						res.Err = lerr
+						return r.finishTerminal(res, st, StopInternalError, "failed to record a limit event")
 					}
-					return false, nil
+					return r.finishTerminal(res, st, StopStuck, "model stopped without tool calls with checklist unfinished")
 				}
+				if err := r.recordUserMessage(turn, hint, sourceTodoHint, 0); err != nil {
+					res.Err = err
+					return r.finishTerminal(res, st, StopInternalError, "failed to record the todo hint")
+				}
+				return false, nil
 			}
 			return r.finishTerminal(res, st, StopCompleted, "model completed the task")
 		case model.FinishLength:
@@ -362,7 +370,7 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 	}
 
 	st.lengthStreak = 0
-	st.todoNudged = false
+	st.todoStreak = 0
 	if err := validateToolCalls(comp.resp.ToolCalls); err != nil {
 		if rerr := r.recordError(st.turns, errorClassProtocol, err.Error()); rerr != nil {
 			res.Err = rerr
@@ -384,8 +392,9 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 // count and the in_progress item, then states what the model may do next. Any
 // status other than completed counts as open, so a log this binary cannot fully
 // interpret is nudged rather than silently accepted. It reports false when the
-// checklist is empty or every item is completed.
-func todoHintText(items []tools.TodoItem) (string, bool) {
+// checklist is empty or every item is completed. attempt is the 1-based hint
+// number in the current tool-free streak; repeats escalate the wording.
+func todoHintText(items []tools.TodoItem, attempt int) (string, bool) {
 	open := 0
 	inProgress := ""
 	for _, item := range items {
@@ -405,11 +414,18 @@ func todoHintText(items []tools.TodoItem) (string, bool) {
 		noun = "item"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Your last reply made no tool call, but the todo checklist still has %d open %s", open, noun)
+	if attempt > 1 {
+		fmt.Fprintf(&b, "Your last reply again made no tool call, but the todo checklist still has %d open %s", open, noun)
+	} else {
+		fmt.Fprintf(&b, "Your last reply made no tool call, but the todo checklist still has %d open %s", open, noun)
+	}
 	if inProgress != "" {
 		fmt.Fprintf(&b, ", including the in_progress item %q", inProgress)
 	}
-	b.WriteString(". Continue the task with tool calls, or reply without a tool call and state that the task is complete or blocked.")
+	b.WriteString(". Continue with tool calls, mark completed items through `todo` before finishing text-only, or state that the task is blocked.")
+	if attempt > 1 {
+		b.WriteString(" Repeated tool-call-free replies while items remain open end the run as stuck, not completed.")
+	}
 	return b.String(), true
 }
 

@@ -280,6 +280,7 @@ const (
 	limitSessionTimeout    = "session_timeout"
 	limitConsecutiveLength = "consecutive_length"
 	limitContextOverflow   = "context_overflow"
+	limitUnfinishedTodo    = "unfinished_todo"
 )
 
 // Compaction policies recorded in compaction events.
@@ -307,6 +308,10 @@ const (
 	maxModelResponseBytes = 1 << 20
 	maxPartialTextBytes   = 64 << 10
 	maxSteeringBytes      = 64 << 10
+	// maxTodoHints bounds the todo-hint continuations in one streak of
+	// tool-call-free stops with open checklist items. The next such stop
+	// records an unfinished_todo limit and ends the run stuck.
+	maxTodoHints = 3
 )
 
 // Truncation marker. capText appends exactly one suffix naming how many bytes

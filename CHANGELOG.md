@@ -8,6 +8,22 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- A run no longer ends `completed` after repeated tool-call-free stops while
+  its checklist still names open work
+  ([#76](https://github.com/eddiectc/aharness/issues/76)). A tool-call-free
+  `stop` with any todo item not `completed` appends up to three escalating
+  `todo-hint` messages per tool-free streak - repeat hints name the open
+  count and the `in_progress` item and state that repeated tool-call-free
+  replies end the run as `stuck` - and the next tool-free stop in the streak records an
+  `unfinished_todo` limit event and terminates `stuck`. A tool round resets
+  the streak; no checklist, or every item `completed`, still ends `completed`
+  with no hint. Delegated children share the runner, so an exhausted child
+  reports `stuck` to its parent instead of `completed`. Runs that previously
+  ended `completed` in this pattern now end `stuck`, a failure status hosts
+  already handle. No public API or session schema change.
+
 ## [v0.11.0] - 2026-12-09
 
 This is a minor release before `v1.0.0`. Nothing is removed or renamed and

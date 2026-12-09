@@ -53,12 +53,15 @@ normative for §4.
 8. If there are no tool calls, act on the normalized finish reason: `stop` (or
    absent) consumes any steering line already pending and continues if one was
    appended; otherwise it reads the checklist with `agent.RestoreTodo` and, when
-   any item is not `completed`, appends one `user_message` with source
+   any item is not `completed`, appends a `user_message` with source
    `todo-hint` naming the open count and the `in_progress` item when one exists,
-   then continues.
-   A tool round resets that one-nudge bound, so a second consecutive `stop`
-   without a tool call terminates with `completed`, as does a stop with no
-   checklist or with every item completed. A delegated child run applies the
+   then continues. Repeat hints in the same tool-free streak escalate the
+   wording and state that repeated tool-call-free replies end the run as
+   `stuck`. At most three hints are appended per streak; a tool round resets
+   the streak. The next tool-free stop in the streak with items still open
+   records an `unfinished_todo` limit and terminates `stuck` instead of
+   `completed`. A stop with no checklist or with every item completed terminates with
+   `completed` and no hint. A delegated child run applies the
    same reading to its own log: its checklist is seeded at run start like a
    resumed parent. A fresh child's effective grant includes `todo` whenever
    the parent's authority does and the grant is non-empty, so it can record
@@ -115,20 +118,22 @@ host maps signals and keys to `Interrupt` and `Cancel`; the SDK owns neither.
 
 | Status | Meaning |
 |---|---|
-| `completed` | Model returned a final message with no tool calls and a `stop`/absent finish reason. |
+| `completed` | Model returned a final message with no tool calls and a `stop`/absent finish reason, with no checklist item outside `completed`. |
 | `max_turns` | Explicit positive `MaxTurns` reached (`turns >= max_turns`). |
 | `token_limit` | Explicit positive `MaxTotalTokens` reached, repeated consecutive output-length truncation, or an unrecoverable context overflow. |
 | `time_limit` | Explicit positive `RunTimeout` reached. A parent context deadline without an explicit budget also stops with `time_limit` but emits no `limit` event. |
 | `provider_error` | Non-retryable provider failure, content filter, or retries exhausted. |
 | `protocol_error` | Model response cannot be paired or parsed safely, including missing or duplicate tool-call IDs, malformed streams, missing usage, or an over-cap response. |
-| `stuck` | Repeated identical tool failures (same tool, canonical arguments, stable result code) crossed the threshold. |
+| `stuck` | Repeated identical tool failures (same tool, canonical arguments, stable result code) crossed the threshold, or repeated tool-free stops while the recorded checklist remains unfinished crossed the todo-hint streak bound. |
 | `interrupted` | A host canceled the run through `Cancel` after an in-flight operation; the child process group is killed. |
 | `internal_error` | Post-validation disk or harness invariant failure, or a recovered tool panic. Construction failures occur before a session exists. |
 
 Every terminal state of an initialized run emits exactly one `final` event with
 the status and the last assistant text emitted in that run, if any, followed by
 one `run_end` event with a human-readable reason, run and cumulative totals, and
-the run duration. Terminal statuses recorded by older logs (`max_turns`,
+the run duration. The checklist-streak `stuck`, like the budget stops, carries
+no returned error and is identified by status and reason; `stuck` from repeated
+tool failures carries one. Terminal statuses recorded by older logs (`max_turns`,
 `time_limit`) remain decodable and renderable even when the current invocation
 sets no budget. v1 does not emit `session_end`. If the log write itself fails,
 the run returns `internal_error`; the harness does not claim durability.

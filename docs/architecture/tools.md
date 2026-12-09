@@ -82,7 +82,9 @@ All tools share these rules:
   `tool_error`, or `internal` on failure. A
   `subagent_limit` result means at least one delegated child stopped at its own
   budget, so its report is partial; the per-task `status` says which
-  (`max_turns`, `token_limit`, or `time_limit`). A non-zero command
+  (`max_turns`, `token_limit`, or `time_limit`). A child that stops `stuck` -
+  repeated identical tool failures, or an exhausted todo-hint streak - reports
+  `internal` with per-task `status` `stuck`. A non-zero command
   exit is `ok=true` with an `exit_code`; `ok=false` is reserved for dispatch,
   validation, timeout, cancellation, panic, spawn failures, network failures,
   and file restrictions such as binary or too large.

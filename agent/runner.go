@@ -56,9 +56,11 @@ type runState struct {
 	lastElided       int
 	compactionTarget int
 	lengthStreak     int
-	// todoNudged reports that the current streak of tool-call-free stops
-	// already appended one todo-hint. A tool round clears it.
-	todoNudged bool
+	// todoStreak counts consecutive tool-call-free stops that left the
+	// recorded checklist open. Each appends one todo-hint until
+	// maxTodoHints; the next such stop ends the run stuck. A tool round
+	// clears it.
+	todoStreak int
 	failKey    string
 	failCount  int
 	finalized  bool

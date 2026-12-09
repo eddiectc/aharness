@@ -300,9 +300,10 @@ func childTodoHints(t *testing.T, events []session.Event) []userMessageData {
 }
 
 // A delegated child is an ordinary run for the unfinished-checklist nudge: a
-// tool-call-free stop that leaves its recorded checklist open appends one
+// tool-call-free stop that leaves its recorded checklist open appends a
 // todo-hint to the child log and continues instead of reporting completed to
-// the parent.
+// the parent. The child then marks every item completed through todo and
+// finishes.
 func TestSpawnerChildTodoHintContinuesOnce(t *testing.T) {
 	f := newSpawnFixture(t, testConfig())
 	grantExploreTodo(t, f)
@@ -313,14 +314,18 @@ func TestSpawnerChildTodoHintContinuesOnce(t *testing.T) {
 			FinishReason: model.FinishToolCalls, Usage: usage,
 		}},
 		completedStep("progress note, no tool call", usage),
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-2", "todo", `{"intent":"finish","items":[{"content":"step one","status":"completed"},{"content":"step two","status":"completed"},{"content":"step three","status":"completed"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
 		completedStep("done", usage),
 	}
 	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "do the thing"}))
-	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 3 {
-		t.Fatalf("report = %+v, want completed done in 3 turns", report)
+	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 4 {
+		t.Fatalf("report = %+v, want completed done in 4 turns", report)
 	}
-	if len(f.completer.requests) != 3 {
-		t.Fatalf("child model calls = %d, want 3", len(f.completer.requests))
+	if len(f.completer.requests) != 4 {
+		t.Fatalf("child model calls = %d, want 4", len(f.completer.requests))
 	}
 	hints := childTodoHints(t, f.readLog(t, report.Session))
 	if len(hints) != 1 {
@@ -333,12 +338,50 @@ func TestSpawnerChildTodoHintContinuesOnce(t *testing.T) {
 	}
 }
 
+// A child that exhausts the tool-free streak with open items reports stuck to
+// its parent, never completed.
+func TestSpawnerChildTodoStreakStuck(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	grantExploreTodo(t, f)
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	f.completer.steps = []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"intent":"plan","items":[{"content":"step one","status":"in_progress"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
+		completedStep("preamble one", usage),
+		completedStep("preamble two", usage),
+		completedStep("preamble three", usage),
+		completedStep("preamble four", usage),
+	}
+	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "do the thing"}))
+	if report.Status != tools.SubagentStuck || report.Text != "preamble four" {
+		t.Fatalf("report = %+v, want stuck with the last preamble", report)
+	}
+	events := f.readLog(t, report.Session)
+	if hints := childTodoHints(t, events); len(hints) != 3 {
+		t.Fatalf("child todo hints = %d, want 3", len(hints))
+	}
+	finals := 0
+	for _, ev := range events {
+		if ev.Type == session.TypeFinal {
+			finals++
+			if got := decodePayload[finalData](t, ev); got.Status != StopStuck {
+				t.Fatalf("child final status = %q, want %q", got.Status, StopStuck)
+			}
+		}
+	}
+	if finals != 1 {
+		t.Fatalf("child final events = %d, want 1", finals)
+	}
+}
+
 // A resumed child seeds its checklist from its own log, as a resumed parent
-// does, so the nudge still fires after a continuation: the first run ends
-// completed with the list unfinished (its one hint spent), and the second
-// run reads the seeded list and is nudged again on its text-only stop. An
-// unseeded read would return an empty list and record empty details,
-// erasing the checklist the hint reads.
+// does, so the nudge still fires after a continuation: the first run exhausts
+// its bounded streak stuck with the list unfinished, and the second run reads
+// the seeded list, is nudged again on its text-only stop, marks every item
+// completed through todo, and finishes. An unseeded read would return an
+// empty list and record empty details, erasing the checklist the hint reads.
 func TestSpawnerResumedChildTodoHintContinues(t *testing.T) {
 	f := newSpawnFixture(t, testConfig())
 	grantExploreTodo(t, f)
@@ -350,28 +393,34 @@ func TestSpawnerResumedChildTodoHintContinues(t *testing.T) {
 		}},
 		completedStep("progress note", usage),
 		completedStep("still progressing", usage),
+		completedStep("still going", usage),
+		completedStep("paused", usage),
 		{resp: model.Response{
 			ToolCalls:    []model.ToolCall{toolCall("todo-2", "todo", `{"intent":"check"}`)},
 			FinishReason: model.FinishToolCalls, Usage: usage,
 		}},
 		completedStep("checking", usage),
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-3", "todo", `{"intent":"finish","items":[{"content":"step one","status":"completed"},{"content":"step two","status":"completed"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
 		completedStep("resumed done", usage),
 	}
 	first := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "do the thing"}))
-	if first.Status != tools.SubagentCompleted || first.Text != "still progressing" {
-		t.Fatalf("first report = %+v", first)
+	if first.Status != tools.SubagentStuck || first.Text != "paused" {
+		t.Fatalf("first report = %+v, want stuck paused", first)
 	}
 	second := onlyReport(t, f.spawn(t, tools.Call{ID: "call-2"},
 		tools.SubagentSpec{Task: "continue it", Session: first.Session}))
-	if second.Status != tools.SubagentCompleted || second.Text != "resumed done" || second.Turns != 3 {
-		t.Fatalf("resumed report = %+v, want completed resumed done in 3 turns", second)
+	if second.Status != tools.SubagentCompleted || second.Text != "resumed done" || second.Turns != 4 {
+		t.Fatalf("resumed report = %+v, want completed resumed done in 4 turns", second)
 	}
-	if len(f.completer.requests) != 6 {
-		t.Fatalf("child model calls = %d, want 6", len(f.completer.requests))
+	if len(f.completer.requests) != 9 {
+		t.Fatalf("child model calls = %d, want 9", len(f.completer.requests))
 	}
 	events := f.readLog(t, second.Session)
-	if hints := childTodoHints(t, events); len(hints) != 2 {
-		t.Fatalf("child todo hints = %d, want one per run", len(hints))
+	if hints := childTodoHints(t, events); len(hints) != 4 {
+		t.Fatalf("child todo hints = %d, want 3 from the exhausted first run and 1 from the resumed run", len(hints))
 	}
 	var todoOutputs []string
 	for _, ev := range events {
@@ -382,7 +431,7 @@ func TestSpawnerResumedChildTodoHintContinues(t *testing.T) {
 			todoOutputs = append(todoOutputs, data.Output)
 		}
 	}
-	if len(todoOutputs) != 2 || !strings.Contains(todoOutputs[1], "[~] step two") {
+	if len(todoOutputs) != 3 || !strings.Contains(todoOutputs[1], "[~] step two") {
 		t.Fatalf("todo outputs = %q, want the resumed read to return the seeded list", todoOutputs)
 	}
 }
@@ -401,11 +450,15 @@ func TestSpawnerChildGainsTodoWithinParentAuthority(t *testing.T) {
 			FinishReason: model.FinishToolCalls, Usage: usage,
 		}},
 		completedStep("Search results were noisy; fetching the canonical pages directly.", usage),
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-2", "todo", `{"intent":"finish","items":[{"content":"check sources","status":"completed"},{"content":"fetch canonical pages","status":"completed"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
 		completedStep("done", usage),
 	}
 	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "research the topic"}))
-	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 3 {
-		t.Fatalf("report = %+v, want completed done in 3 turns", report)
+	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 4 {
+		t.Fatalf("report = %+v, want completed done in 4 turns", report)
 	}
 	start := decodePayload[sessionStartData](t, f.readLog(t, report.Session)[0])
 	if strings.Join(start.Tools, ",") != "read_file,search,todo" {
