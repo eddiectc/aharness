@@ -8,6 +8,13 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-09
+
+This is a minor release before `v1.0.0`. Nothing is removed or renamed and
+no public API changes, but the behavior for new delegated children changes
+under **Changed** below. The session schema stays `2` and the toolset stays
+`toolset-v3`; `go.mod` is unchanged.
+
 ### Changed
 
 - Child tool grants, child prompts, and the fan-out classification change
@@ -18,7 +25,12 @@ changes are called out under **Changed** and **Removed**.
   fan-out (per-child mutex-guarded state, no workspace writes), so a call
   whose tasks hold a `todo` grant can run concurrently where it previously
   forced sequential execution. Narrowing the session grant is the opt-out.
-  No public API or session schema change.
+  No public API or session schema change. Migration: hosts that pin a
+  child's exact recorded prompt bytes, `session_start.tools`, or fan-out
+  classification must add the `todo` line/tool and expect concurrent
+  execution for `todo` grants; hosts that must keep `todo` out of children
+  narrow the session grant (for example `ToolsConfig.Disable`) so the
+  parent authority excludes it.
 
 ### Fixed
 
