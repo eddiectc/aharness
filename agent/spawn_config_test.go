@@ -185,7 +185,7 @@ Changed body.
 			start = decodePayload[sessionStartData](t, ev)
 		}
 	}
-	if start.SystemPrompt != before.SystemPrompt || strings.Join(start.Tools, ",") != "read_file,search" {
+	if start.SystemPrompt != before.SystemPrompt || strings.Join(start.Tools, ",") != "read_file,search,todo" {
 		t.Fatalf("continuation changed the recorded prompt or grant: %+v", start)
 	}
 	last := f.completer.requests[len(f.completer.requests)-1]

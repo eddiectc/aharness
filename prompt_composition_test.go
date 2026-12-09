@@ -14,8 +14,10 @@ import (
 func TestIdentityParentAndChildPrompts(t *testing.T) {
 	const hostText = "Workspace rules:\n- Read AGENTS.md before editing."
 	// plainChildPromptSHA256 pins the no-Instructions child prompt with the
-	// workspace normalized to <workspace>. A deliberate prompt change updates it.
-	const plainChildPromptSHA256 = "0e45862c20e35654b0655fce79d44920b0104982e88503be86076c81e96624ea"
+	// workspace normalized to <workspace>: v3 body (including the todo
+	// guidance line the effective child grant earns), identity line, and role
+	// body. A deliberate prompt change updates it.
+	const plainChildPromptSHA256 = "2e8f09101557c08dab9e85aa490fab838a17acc6afeb7105f073d874bf0f462c"
 	var plainChild struct{ prompt, workspace string }
 	for _, tc := range []struct {
 		name         string

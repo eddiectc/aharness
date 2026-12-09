@@ -91,15 +91,18 @@ func isReadOnlyGrant(grant []string) bool {
 }
 
 // grantConcurrencySafe reports whether every name in grant is a built-in
-// read-only tool or a custom tool that declared ConcurrencySafe. The claim is
-// host code, not verified by the harness.
+// read-only tool, the checklist tool, or a custom tool that declared
+// ConcurrencySafe. The claim is host code, not verified by the harness. todo
+// qualifies alongside the read-only tools: it writes no workspace file and
+// its state is per-child mutex-guarded registry state, so sibling children
+// in a fan-out share nothing through it.
 func (s *Spawner) grantConcurrencySafe(grant []string) bool {
 	if len(grant) == 0 {
 		return false
 	}
 	custom := s.customToolDecls()
 	for _, name := range grant {
-		if isReadOnlyTool(name) {
+		if isReadOnlyTool(name) || name == "todo" {
 			continue
 		}
 		if tool, ok := custom[name]; ok && tool.ConcurrencySafe {
@@ -156,7 +159,8 @@ func (s *Spawner) parentAllows(name string) bool {
 
 // childGrant narrows a definition's requested grant to the parent's authority.
 // It returns the denied name when the definition asks for something the parent
-// does not have, so the task fails closed instead of widening authority.
+// does not have, so the task fails closed instead of widening authority. The
+// checklist tool is added within the parent's authority (see withTodo).
 func (s *Spawner) childGrant(def AgentDefinition) ([]string, string) {
 	requested := def.Tools
 	if requested == nil {
@@ -177,12 +181,29 @@ func (s *Spawner) childGrant(def AgentDefinition) ([]string, string) {
 		seen[name] = true
 		grant = append(grant, name)
 	}
-	return grant, ""
+	return s.withTodo(grant), ""
+}
+
+// withTodo adds the checklist tool to a fresh child's grant when the parent's
+// authority includes it, so a delegated run can record the same durable
+// evidence of unfinished work as a parent run and the loop's todo-hint can
+// consult it. An empty grant stays empty: a no-tools child remains a no-tools
+// child. Invariant: every tool added here must stay concurrency-safe (see
+// grantConcurrencySafe), because fan-out classification reads the definition
+// grant, not the effective one.
+func (s *Spawner) withTodo(grant []string) []string {
+	if len(grant) == 0 || slices.Contains(grant, "todo") || !s.parentAllows("todo") {
+		return grant
+	}
+	return append(grant, "todo")
 }
 
 // narrowChildGrant applies the current parent's authority to a resumed child's
 // recorded grant. The result is always non-nil so an explicit empty child grant
 // stays empty; delegate is never inherited because delegation depth is one.
+// The recorded grant is otherwise frozen: the projection filters schemas by
+// it, so widening it here (as withTodo does for fresh children) would report
+// tools the model is never offered.
 func (s *Spawner) narrowChildGrant(recorded []string, toolsetVersion string) []string {
 	if recorded == nil {
 		return s.allParentTools(toolsetVersion)

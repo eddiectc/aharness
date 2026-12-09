@@ -179,8 +179,8 @@ func AgentCatalogText(agents []AgentInfo) string {
 // childSystemPrompt composes a child's recorded prompt: the environment block
 // and the shared rules, then the agent's role body, then the host text carried
 // from the parent. A child gets no catalog and no delegation guidance; it cannot
-// delegate. A prompt-v2 or prompt-v3 child whose grant includes todo also gets
-// the todo guidance, because most child grants do not; v0 and v1 children keep
+// delegate. A prompt-v2 or prompt-v3 child whose effective grant includes todo also gets
+// the todo guidance; v0 and v1 children keep
 // their frozen rules. The caller applies the recorded-prompt cap once when the
 // session starts.
 func childSystemPrompt(def AgentDefinition, workspace, identity, version, appendText string) string {

@@ -115,6 +115,31 @@ func TestSpawnerRunsReadOnlyTasksConcurrently(t *testing.T) {
 	})
 }
 
+// todo writes no workspace file and its state is per-child registry state,
+// so a read-only grant extended with todo still fans out concurrently.
+func TestSpawnerTodoGrantStaysConcurrent(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	grantExploreTodo(t, f)
+	if !f.spawner.grantConcurrencySafe([]string{"read_file", "todo"}) {
+		t.Fatal("grantConcurrencySafe(read_file, todo) = false, want true")
+	}
+	rec := &concurrencyRecorder{}
+	f.spawner.opts.NewCompleter = func(model.Dialect, string, string) model.Completer {
+		return &recorderCompleter{rec: rec, text: "report"}
+	}
+	outcome := f.spawnOutcome(t, tools.Call{ID: "call-1"},
+		tools.SubagentSpec{Agent: "explore", Task: "one"},
+		tools.SubagentSpec{Agent: "explore", Task: "two"})
+	if outcome.Execution != tools.ExecutionConcurrent {
+		t.Fatalf("execution = %q, reason %q, want concurrent with todo granted", outcome.Execution, outcome.ExecutionReason)
+	}
+	for i, report := range outcome.Reports {
+		if report.Status != tools.SubagentCompleted {
+			t.Fatalf("report %d = %+v", i, report)
+		}
+	}
+}
+
 func TestSpawnerWriteCapableTaskForcesSequential(t *testing.T) {
 	f := newSpawnFixture(t, testConfig())
 	rec := &concurrencyRecorder{}

@@ -8,6 +8,31 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Changed
+
+- Child tool grants, child prompts, and the fan-out classification change
+  for new children. A fresh child's non-empty grant now gains `todo`
+  whenever the parent's session authority includes it, and a prompt-v2/v3
+  child's recorded prompt gains the todo guidance line; a resumed child
+  keeps its recorded grant and prompt. `todo` is now concurrency-safe for
+  fan-out (per-child mutex-guarded state, no workspace writes), so a call
+  whose tasks hold a `todo` grant can run concurrently where it previously
+  forced sequential execution. Narrowing the session grant is the opt-out.
+  No public API or session schema change.
+
+### Fixed
+
+- A fresh delegated child now gets the same unfinished-checklist
+  continuation as the parent run
+  ([#71](https://github.com/eddiectc/aharness/issues/71)). Most child
+  definitions granted no `todo`, so no checklist existed for the
+  `todo-hint` to read: session `01a25c56` shows three research children
+  each stopping `completed` on a mid-task progress note. Child registries
+  also seed the checklist from the child log at run start, as the engine
+  does for a parent run - previously a resumed child's `todo` read
+  returned an empty list and recorded empty details, erasing the checklist
+  a resumed run's hint depends on.
+
 ## [v0.10.2] - 2026-12-09
 
 This is a patch release with one fix. Nothing is removed or renamed, the

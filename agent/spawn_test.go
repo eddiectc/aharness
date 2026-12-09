@@ -145,7 +145,7 @@ func TestSpawnerRecordsAChildSession(t *testing.T) {
 	if start.Agent != "explore" || start.ToolsetVersion != tools.Version || start.PromptVersion != PromptVersion {
 		t.Fatalf("start contract = %+v", start)
 	}
-	if strings.Join(start.Tools, ",") != "read_file,search" {
+	if strings.Join(start.Tools, ",") != "read_file,search,todo" {
 		t.Fatalf("child grant = %v", start.Tools)
 	}
 	if !strings.Contains(start.SystemPrompt, "explore") || !strings.Contains(start.SystemPrompt, f.workspace.Dir()) {
@@ -258,16 +258,7 @@ func TestSpawnerChildTodoGuidanceFollowsParentVersion(t *testing.T) {
 			cfg := testConfig()
 			cfg.PromptVersion = tc.version
 			f := newSpawnFixture(t, cfg)
-			catalog := testAgentDefinitions()
-			for i := range catalog {
-				if catalog[i].Name == "explore" {
-					catalog[i].Tools = append(catalog[i].Tools, "todo")
-				}
-			}
-			f.catalog = LoadAgents(catalog, t.TempDir())
-			opts := f.spawner.opts
-			opts.Definitions = f.catalog
-			f.spawner = NewSpawner(opts)
+			grantExploreTodo(t, f)
 			f.completer.steps = []scriptStep{completedStep("done", model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true})}
 			report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "read"}))
 			start := decodePayload[sessionStartData](t, f.readLog(t, report.Session)[0])
@@ -275,6 +266,189 @@ func TestSpawnerChildTodoGuidanceFollowsParentVersion(t *testing.T) {
 				t.Fatalf("%s child todo guidance = %t, want %t: %q", tc.version, got, tc.want, start.SystemPrompt)
 			}
 		})
+	}
+}
+
+// grantExploreTodo rebuilds the fixture catalog with todo added to the
+// explore grant, the shape a host definition uses when its children track
+// multi-step work.
+func grantExploreTodo(t *testing.T, f *spawnFixture) {
+	t.Helper()
+	catalog := testAgentDefinitions()
+	for i := range catalog {
+		if catalog[i].Name == "explore" {
+			catalog[i].Tools = append(catalog[i].Tools, "todo")
+		}
+	}
+	f.catalog = LoadAgents(catalog, t.TempDir())
+	f.spawner.opts.Definitions = f.catalog
+}
+
+// childTodoHints returns the recorded todo-hint user messages in a child log.
+func childTodoHints(t *testing.T, events []session.Event) []userMessageData {
+	t.Helper()
+	var hints []userMessageData
+	for _, ev := range events {
+		if ev.Type != session.TypeUserMessage {
+			continue
+		}
+		if data := decodePayload[userMessageData](t, ev); data.Source == sourceTodoHint {
+			hints = append(hints, data)
+		}
+	}
+	return hints
+}
+
+// A delegated child is an ordinary run for the unfinished-checklist nudge: a
+// tool-call-free stop that leaves its recorded checklist open appends one
+// todo-hint to the child log and continues instead of reporting completed to
+// the parent.
+func TestSpawnerChildTodoHintContinuesOnce(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	grantExploreTodo(t, f)
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	f.completer.steps = []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"intent":"plan","items":[{"content":"step one","status":"completed"},{"content":"step two","status":"in_progress"},{"content":"step three","status":"pending"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
+		completedStep("progress note, no tool call", usage),
+		completedStep("done", usage),
+	}
+	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "do the thing"}))
+	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 3 {
+		t.Fatalf("report = %+v, want completed done in 3 turns", report)
+	}
+	if len(f.completer.requests) != 3 {
+		t.Fatalf("child model calls = %d, want 3", len(f.completer.requests))
+	}
+	hints := childTodoHints(t, f.readLog(t, report.Session))
+	if len(hints) != 1 {
+		t.Fatalf("child todo hints = %d, want 1", len(hints))
+	}
+	for _, want := range []string{"2 open items", "step two"} {
+		if !strings.Contains(hints[0].Text, want) {
+			t.Fatalf("hint %q does not name %q", hints[0].Text, want)
+		}
+	}
+}
+
+// A resumed child seeds its checklist from its own log, as a resumed parent
+// does, so the nudge still fires after a continuation: the first run ends
+// completed with the list unfinished (its one hint spent), and the second
+// run reads the seeded list and is nudged again on its text-only stop. An
+// unseeded read would return an empty list and record empty details,
+// erasing the checklist the hint reads.
+func TestSpawnerResumedChildTodoHintContinues(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	grantExploreTodo(t, f)
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	f.completer.steps = []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"intent":"plan","items":[{"content":"step one","status":"completed"},{"content":"step two","status":"in_progress"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
+		completedStep("progress note", usage),
+		completedStep("still progressing", usage),
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-2", "todo", `{"intent":"check"}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
+		completedStep("checking", usage),
+		completedStep("resumed done", usage),
+	}
+	first := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "do the thing"}))
+	if first.Status != tools.SubagentCompleted || first.Text != "still progressing" {
+		t.Fatalf("first report = %+v", first)
+	}
+	second := onlyReport(t, f.spawn(t, tools.Call{ID: "call-2"},
+		tools.SubagentSpec{Task: "continue it", Session: first.Session}))
+	if second.Status != tools.SubagentCompleted || second.Text != "resumed done" || second.Turns != 3 {
+		t.Fatalf("resumed report = %+v, want completed resumed done in 3 turns", second)
+	}
+	if len(f.completer.requests) != 6 {
+		t.Fatalf("child model calls = %d, want 6", len(f.completer.requests))
+	}
+	events := f.readLog(t, second.Session)
+	if hints := childTodoHints(t, events); len(hints) != 2 {
+		t.Fatalf("child todo hints = %d, want one per run", len(hints))
+	}
+	var todoOutputs []string
+	for _, ev := range events {
+		if ev.Type != session.TypeToolResult {
+			continue
+		}
+		if data := decodePayload[toolResultData](t, ev); data.Name == "todo" {
+			todoOutputs = append(todoOutputs, data.Output)
+		}
+	}
+	if len(todoOutputs) != 2 || !strings.Contains(todoOutputs[1], "[~] step two") {
+		t.Fatalf("todo outputs = %q, want the resumed read to return the seeded list", todoOutputs)
+	}
+}
+
+// A definition that does not request todo still gains it within the parent's
+// authority, so its run records the checklist the todo-hint consults and
+// gets the prompt guidance. This is the researcher shape from session
+// 01a25c56: a read-only grant, a mid-task progress note, then a stop with no
+// tool call - which must continue, not report completed.
+func TestSpawnerChildGainsTodoWithinParentAuthority(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	f.completer.steps = []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"intent":"plan","items":[{"content":"check sources","status":"completed"},{"content":"fetch canonical pages","status":"in_progress"}]}`)},
+			FinishReason: model.FinishToolCalls, Usage: usage,
+		}},
+		completedStep("Search results were noisy; fetching the canonical pages directly.", usage),
+		completedStep("done", usage),
+	}
+	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "research the topic"}))
+	if report.Status != tools.SubagentCompleted || report.Text != "done" || report.Turns != 3 {
+		t.Fatalf("report = %+v, want completed done in 3 turns", report)
+	}
+	start := decodePayload[sessionStartData](t, f.readLog(t, report.Session)[0])
+	if strings.Join(start.Tools, ",") != "read_file,search,todo" {
+		t.Fatalf("child grant = %v, want todo added within parent authority", start.Tools)
+	}
+	if !strings.Contains(start.SystemPrompt, "`todo` tracks multi-step work") {
+		t.Fatalf("child prompt lacks the todo guidance: %q", start.SystemPrompt)
+	}
+	if hints := childTodoHints(t, f.readLog(t, report.Session)); len(hints) != 1 {
+		t.Fatalf("child todo hints = %d, want 1", len(hints))
+	}
+}
+
+// The parent's session authority bounds the addition: a parent granted no
+// todo delegates children with no todo, exactly as recorded.
+func TestSpawnerChildTodoFollowsParentAuthority(t *testing.T) {
+	cfg := testConfig()
+	cfg.Tools = []string{"read_file", "search"}
+	f := newSpawnFixture(t, cfg)
+	f.completer.steps = []scriptStep{completedStep("done", model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true})}
+	report := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"}, tools.SubagentSpec{Agent: "explore", Task: "read"}))
+	start := decodePayload[sessionStartData](t, f.readLog(t, report.Session)[0])
+	if strings.Join(start.Tools, ",") != "read_file,search" {
+		t.Fatalf("child grant = %v, want no todo beyond parent authority", start.Tools)
+	}
+	if strings.Contains(start.SystemPrompt, "`todo` tracks") {
+		t.Fatalf("child prompt gained todo guidance without the tool: %q", start.SystemPrompt)
+	}
+}
+
+// A resumed child's recorded grant stays frozen (narrowed only): the
+// projection filters schemas by it, so widening it would report tools the
+// model is never offered. Only fresh children gain todo.
+func TestNarrowChildGrantKeepsRecordedGrant(t *testing.T) {
+	f := newSpawnFixture(t, testConfig())
+	if got := f.spawner.narrowChildGrant([]string{"read_file"}, tools.Version); strings.Join(got, ",") != "read_file" {
+		t.Fatalf("narrowed grant = %v, want the recorded grant unchanged", got)
+	}
+	if got := f.spawner.narrowChildGrant([]string{}, tools.Version); len(got) != 0 {
+		t.Fatalf("empty recorded grant = %v, want it to stay empty", got)
+	}
+	if got := f.spawner.narrowChildGrant([]string{"read_file", "todo", "delegate"}, tools.Version); strings.Join(got, ",") != "read_file,todo" {
+		t.Fatalf("delegate must be dropped, recorded todo kept: %v", got)
 	}
 }
 
@@ -553,7 +727,7 @@ func TestSpawnerDisplayOrderAndThrottle(t *testing.T) {
 			if ev.Intent != "Look at the projection. More text." || ev.Index != 0 || ev.Turn != 2 {
 				t.Fatalf("started event = %+v", ev)
 			}
-			if len(ev.Tools) != 2 || ev.Tools[0] != "read_file" {
+			if len(ev.Tools) != 3 || ev.Tools[0] != "read_file" || ev.Tools[2] != "todo" {
 				t.Fatalf("started grant = %v", ev.Tools)
 			}
 		case SubagentProgress:

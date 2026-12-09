@@ -461,7 +461,7 @@ func TestObserveChildReceivesFacadeEventsWithChildSession(t *testing.T) {
 	if target.CallID != "d1" || target.Index != 0 || target.Agent != "reader" || target.Intent != "read the file" {
 		t.Fatalf("target = %+v", target)
 	}
-	if len(target.Tools) != 1 || target.Tools[0] != aharness.ToolReadFile {
+	if len(target.Tools) != 2 || target.Tools[0] != aharness.ToolReadFile || target.Tools[1] != aharness.ToolTodo {
 		t.Fatalf("target tools = %v", target.Tools)
 	}
 

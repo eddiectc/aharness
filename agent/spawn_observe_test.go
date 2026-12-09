@@ -203,7 +203,7 @@ func TestSpawnerChildObservationDeliversChildEvents(t *testing.T) {
 		if observation.Intent != "Look at the parser." || observation.Model != "test-model" {
 			t.Fatalf("observation = %+v", observation)
 		}
-		if len(observation.Tools) != 2 || observation.Tools[0] != "read_file" {
+		if len(observation.Tools) != 3 || observation.Tools[0] != "read_file" || observation.Tools[2] != "todo" {
 			t.Fatalf("observation grant = %v", observation.Tools)
 		}
 
