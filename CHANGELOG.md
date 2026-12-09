@@ -8,6 +8,13 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.11.1] - 2026-12-09
+
+This is a patch release with one fix. Nothing is removed or renamed, no
+public API changes, the session schema stays `2` (the new `limit` kind is
+additive), the toolset stays `toolset-v3`, the prompt template is unchanged,
+and `go.mod` is unchanged.
+
 ### Fixed
 
 - A run no longer ends `completed` after repeated tool-call-free stops while
