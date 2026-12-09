@@ -83,8 +83,9 @@ func cloneTodoItems(items []TodoItem) []TodoItem {
 }
 
 // SeedTodo restores the checklist recorded by an earlier run in the same
-// session. cmd calls it at run start with the value from agent.RestoreTodo;
-// tools never read the session log themselves. Items that fail validation are
+// session. The run builders call it at run start with the value from
+// agent.RestoreTodo (the engine for a parent run, the spawner for a delegated
+// child); tools never read the session log themselves. Items that fail validation are
 // ignored rather than failing the run: the checklist is advisory state, and
 // agent.RestoreTodo only returns details this package wrote.
 func (r *Registry) SeedTodo(items []TodoItem) {

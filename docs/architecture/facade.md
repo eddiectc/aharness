@@ -45,6 +45,12 @@ callers should use. The shipped surface, by area:
   with an actionable error rather than an empty grant.
   Child grants are intersected with the parent's authority, a child can never
   delegate, and `ConcurrencySafe` extends concurrent child fan-out only.
+  Within the parent's authority, a fresh child's non-empty grant also gains
+  `todo`, so a child run can record the checklist the loop's
+  unfinished-stop nudge reads; a resumed child keeps its recorded grant
+  (the projection filters by it), and narrowing the session grant is the
+  opt-out. `todo` itself is concurrency-safe for fan-out because its state
+  is per-child and writes no workspace file.
   `DelegationConfig.ObserveChild` opts into a per-child display stream: it
   receives one `ChildTarget` per child that starts a run and returns that
   child's sink. The sink is optional and additive; the `Subagent*` roster

@@ -137,10 +137,11 @@ func TestRootGrantNarrowsRootWithoutNarrowingChildren(t *testing.T) {
 	if len(gotRootTools) != 2 || gotRootTools[0] != "read_file" || gotRootTools[1] != "delegate" {
 		t.Fatalf("root tools = %v, want [read_file delegate]", gotRootTools)
 	}
-	// The child saw its own definition grant, not the root grant.
+	// The child saw its own definition grant plus todo (added within the
+	// session authority), not the root grant.
 	childTools := toolNames(childModel.requests[0].Tools)
-	if len(childTools) != 1 || childTools[0] != "dcf_solve" {
-		t.Fatalf("child tools = %v, want [dcf_solve]", childTools)
+	if len(childTools) != 2 || childTools[0] != "dcf_solve" || childTools[1] != "todo" {
+		t.Fatalf("child tools = %v, want [dcf_solve todo]", childTools)
 	}
 
 	state, err := ag.State()
@@ -157,8 +158,8 @@ func TestRootGrantNarrowsRootWithoutNarrowingChildren(t *testing.T) {
 	if err != nil {
 		t.Fatalf("InspectSession: %v", err)
 	}
-	if len(childState.Tools) != 1 || childState.Tools[0] != "dcf_solve" {
-		t.Fatalf("child Tools = %v, want [dcf_solve]", childState.Tools)
+	if len(childState.Tools) != 2 || childState.Tools[0] != "dcf_solve" || childState.Tools[1] != "todo" {
+		t.Fatalf("child Tools = %v, want [dcf_solve todo]", childState.Tools)
 	}
 	if childState.RootTools != nil {
 		t.Fatalf("child RootTools = %v, want nil", childState.RootTools)

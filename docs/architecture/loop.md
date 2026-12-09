@@ -58,7 +58,12 @@ normative for §4.
    then continues.
    A tool round resets that one-nudge bound, so a second consecutive `stop`
    without a tool call terminates with `completed`, as does a stop with no
-   checklist or with every item completed. `length` appends a `user_message` with
+   checklist or with every item completed. A delegated child run applies the
+   same reading to its own log: its checklist is seeded at run start like a
+   resumed parent. A fresh child's effective grant includes `todo` whenever
+   the parent's authority does and the grant is non-empty, so it can record
+   a checklist to be read; a resumed child keeps its recorded grant.
+   `length` appends a `user_message` with
    source `continuation-hint` and continues, but a second consecutive `length`
    response without tool calls terminates with `token_limit`; `content_filter`
    terminates with `provider_error`; any other value terminates with
@@ -73,7 +78,8 @@ normative for §4.
    returns one consolidated result whose `details` record the per-task turns,
    usage, and cost plus the call's execution mode. A call whose every task holds
    a read-only grant (`read_file`, `read_image`, `search`, `web_search`, and
-   `web_fetch`) or a custom tool declared `ConcurrencySafe` runs its tasks
+   `web_fetch`) plus `todo` - per-child mutex-guarded state that writes no
+   workspace file - or a custom tool declared `ConcurrencySafe` runs its tasks
    concurrently under a cap of four; any other call keeps array order and runs
    sequentially. The runner folds those totals into the
    run's subagent counters before the next turn, so `checkLimits` evaluates

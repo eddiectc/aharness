@@ -287,6 +287,9 @@ func (s *Spawner) runChildOnStore(ctx context.Context, cfg Config, store *sessio
 			tools.CodeInternal, tools.SubagentFailed, fmt.Sprintf("prepare child tool registry: %v", err))
 	}
 	registry.SetGrant(cfg.Tools)
+	// Seed from the child's own log like a resumed parent: an unseeded read
+	// records empty details and erases the checklist the todo-hint reads.
+	registry.SeedTodo(RestoreTodo(store.Events()))
 	// A child on a different model follows that model's capability; nil keeps
 	// the value inherited from the parent's options.
 	if imageInput != nil {
@@ -353,6 +356,10 @@ func (s *Spawner) childConfig(def AgentDefinition, modelID, effort string, resol
 	if maxTurns <= 0 {
 		maxTurns = parent.MaxTurns
 	}
+	// The todo guidance follows the effective grant, which may add todo
+	// beyond the definition's requested set (see withTodo).
+	promptDef := def
+	promptDef.Tools = grant
 	return Config{
 		Provider:       parent.Provider,
 		Dialect:        resolution.Dialect,
@@ -364,7 +371,7 @@ func (s *Spawner) childConfig(def AgentDefinition, modelID, effort string, resol
 		PromptVersion:  parent.PromptVersion,
 		ToolsetVersion: parent.ToolsetVersion,
 		HarnessVersion: parent.HarnessVersion,
-		SystemPrompt:   childSystemPrompt(def, parent.Workspace, parent.Identity, promptVersion(parent), parent.AppendedPrompt),
+		SystemPrompt:   childSystemPrompt(promptDef, parent.Workspace, parent.Identity, promptVersion(parent), parent.AppendedPrompt),
 		Agent:          def.Name,
 		Tools:          cloneGrant(grant),
 		CustomTools:    append([]CustomTool(nil), parent.CustomTools...),
