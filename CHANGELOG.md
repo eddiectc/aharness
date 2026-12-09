@@ -8,17 +8,23 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.10.2] - 2026-12-09
+
+This is a patch release with one fix. Nothing is removed or renamed, the
+session schema stays `2` (the new `user_message` source value is additive), the
+toolset stays `toolset-v3`, the prompt template is unchanged, and `go.mod` is
+unchanged.
+
 ### Fixed
 
 - A run no longer ends `completed` while the checklist the model wrote into the
   log still names open work. A tool-call-free `stop` with any todo item not
   `completed` appends one `user_message` with source `todo-hint`, naming the
-  open count and the `in_progress` item, and continues the run. A tool round
-  resets the one-nudge bound, and a second consecutive stop terminates
-  `completed` as before; no checklist, or every item `completed`, ends the run
-  unchanged. `agent.History` renders the hint as a warning notice. The session
-  schema stays `2`, the prompt and toolset are unchanged, and no public API
-  changes.
+  open count and the `in_progress` item when one exists, and continues the run.
+  A tool round resets the one-nudge bound, and a second consecutive stop
+  terminates `completed` as before; no checklist, or every item `completed`,
+  ends the run unchanged. `agent.History` renders the hint as a warning notice.
+  No public API changes.
 
 ## [v0.10.1] - 2026-12-04
 
