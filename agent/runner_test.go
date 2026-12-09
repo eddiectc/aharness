@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -665,6 +666,147 @@ func TestRunLengthThenStopCompletes(t *testing.T) {
 	}
 	if got := len(eventsByType(store, session.TypeUserMessage)); got != 2 {
 		t.Fatalf("user_message events = %d, want 2", got)
+	}
+}
+
+// todoToolset records the given checklist on every todo call, in the shape the
+// todo tool writes, and succeeds for every other tool.
+func todoToolset(t *testing.T, items []tools.TodoItem) *fakeToolset {
+	t.Helper()
+	return &fakeToolset{exec: func(_ context.Context, name string, _ json.RawMessage) tools.Result {
+		if name != "todo" {
+			return tools.Success("ok")
+		}
+		details, err := jsonv2.Marshal(struct {
+			Items []tools.TodoItem `json:"items"`
+		}{Items: items})
+		if err != nil {
+			t.Fatalf("marshal todo details: %v", err)
+		}
+		return tools.Result{OK: true, Code: tools.CodeOK, Details: details}
+	}}
+}
+
+// todoHints returns the recorded todo-hint user messages.
+func todoHints(t *testing.T, store *fakeStore) []userMessageData {
+	t.Helper()
+	var hints []userMessageData
+	for _, ev := range eventsByType(store, session.TypeUserMessage) {
+		if data := decodePayload[userMessageData](t, ev); data.Source == sourceTodoHint {
+			hints = append(hints, data)
+		}
+	}
+	return hints
+}
+
+func TestRunUnfinishedTodoHintContinuesOnce(t *testing.T) {
+	cfg := testConfig()
+	comp := &fakeCompleter{steps: []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"items":[]}`)},
+			FinishReason: model.FinishToolCalls,
+		}},
+		{resp: model.Response{Text: "chart bound wired", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "all done", FinishReason: model.FinishStop}},
+	}}
+	items := []tools.TodoItem{
+		{Content: "read the docs", Status: tools.TodoCompleted},
+		{Content: "wire the chart bound", Status: tools.TodoInProgress},
+		{Content: "update the docs", Status: tools.TodoPending},
+	}
+	store, res, err := runTask(t, cfg, comp, todoToolset(t, items))
+	if err != nil {
+		t.Fatalf("Run error = %v, want nil", err)
+	}
+	if res.Status != StopCompleted || res.FinalText != "all done" || res.CumulativeTurns != 3 {
+		t.Fatalf("result = %+v", res)
+	}
+	if comp.calls != 3 {
+		t.Fatalf("model calls = %d, want 3", comp.calls)
+	}
+	hints := todoHints(t, store)
+	if len(hints) != 1 {
+		t.Fatalf("todo hints = %d, want 1", len(hints))
+	}
+	for _, want := range []string{"2 open items", "wire the chart bound"} {
+		if !strings.Contains(hints[0].Text, want) {
+			t.Fatalf("hint %q does not name %q", hints[0].Text, want)
+		}
+	}
+	found := false
+	for _, msg := range comp.requests[2].Messages {
+		if msg.Role == model.RoleUser && msg.Content == hints[0].Text {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("third request does not include the todo hint: %+v", comp.requests[2].Messages)
+	}
+}
+
+func TestRunTodoHintResetsAfterToolRound(t *testing.T) {
+	cfg := testConfig()
+	items := []tools.TodoItem{{Content: "ship the fix", Status: tools.TodoInProgress}}
+	comp := &fakeCompleter{steps: []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"items":[]}`)},
+			FinishReason: model.FinishToolCalls,
+		}},
+		{resp: model.Response{Text: "paused once", FinishReason: model.FinishStop}},
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("read-1", "read_file", `{"path":"a"}`)},
+			FinishReason: model.FinishToolCalls,
+		}},
+		{resp: model.Response{Text: "paused twice", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "done", FinishReason: model.FinishStop}},
+	}}
+	store, res, err := runTask(t, cfg, comp, todoToolset(t, items))
+	if err != nil {
+		t.Fatalf("Run error = %v, want nil", err)
+	}
+	if res.Status != StopCompleted || res.FinalText != "done" || comp.calls != 5 {
+		t.Fatalf("result = %+v, calls = %d", res, comp.calls)
+	}
+	if hints := todoHints(t, store); len(hints) != 2 {
+		t.Fatalf("todo hints = %d, want 2", len(hints))
+	}
+}
+
+func TestRunStopCompletesWithEveryTodoDone(t *testing.T) {
+	tests := []struct {
+		name  string
+		items []tools.TodoItem
+	}{
+		{
+			name: "every item completed",
+			items: []tools.TodoItem{
+				{Content: "read the docs", Status: tools.TodoCompleted},
+				{Content: "ship the fix", Status: tools.TodoCompleted},
+			},
+		},
+		{name: "cleared list", items: []tools.TodoItem{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig()
+			comp := &fakeCompleter{steps: []scriptStep{
+				{resp: model.Response{
+					ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"items":[]}`)},
+					FinishReason: model.FinishToolCalls,
+				}},
+				{resp: model.Response{Text: "done", FinishReason: model.FinishStop}},
+			}}
+			store, res, err := runTask(t, cfg, comp, todoToolset(t, tc.items))
+			if err != nil {
+				t.Fatalf("Run error = %v, want nil", err)
+			}
+			if res.Status != StopCompleted || comp.calls != 2 {
+				t.Fatalf("result = %+v, calls = %d", res, comp.calls)
+			}
+			if hints := todoHints(t, store); len(hints) != 0 {
+				t.Fatalf("todo hints = %+v, want none", hints)
+			}
+		})
 	}
 }
 

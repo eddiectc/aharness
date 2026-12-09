@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/eddiectc/aharness/model"
 	"github.com/eddiectc/aharness/session"
+	"github.com/eddiectc/aharness/tools"
 )
 
 // executeTurn performs one model call and any resulting tool calls. It reports
@@ -312,6 +314,19 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 			} else if n > 0 {
 				return false, nil
 			}
+			// The log is the durable evidence that the task is unfinished, so
+			// consult it before accepting the stop. One nudge per streak keeps
+			// a model that keeps replying without a tool call bounded.
+			if !st.todoNudged {
+				if hint, ok := todoHintText(RestoreTodo(r.store.Events())); ok {
+					st.todoNudged = true
+					if err := r.recordUserMessage(turn, hint, sourceTodoHint, 0); err != nil {
+						res.Err = err
+						return r.finishTerminal(res, st, StopInternalError, "failed to record the todo hint")
+					}
+					return false, nil
+				}
+			}
 			return r.finishTerminal(res, st, StopCompleted, "model completed the task")
 		case model.FinishLength:
 			st.lengthStreak++
@@ -347,6 +362,7 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 	}
 
 	st.lengthStreak = 0
+	st.todoNudged = false
 	if err := validateToolCalls(comp.resp.ToolCalls); err != nil {
 		if rerr := r.recordError(st.turns, errorClassProtocol, err.Error()); rerr != nil {
 			res.Err = rerr
@@ -361,6 +377,40 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 		return r.finishTerminal(res, st, StopInternalError, "failed to sync the session log")
 	}
 	return r.executeTools(ctx, res, st, comp.resp.ToolCalls, turn)
+}
+
+// todoHintText renders the user message that continues a run whose
+// tool-call-free stop left the recorded checklist unfinished. It names the open
+// count and the in_progress item, then states what the model may do next. Any
+// status other than completed counts as open, so a log this binary cannot fully
+// interpret is nudged rather than silently accepted. It reports false when the
+// checklist is empty or every item is completed.
+func todoHintText(items []tools.TodoItem) (string, bool) {
+	open := 0
+	inProgress := ""
+	for _, item := range items {
+		if item.Status == tools.TodoCompleted {
+			continue
+		}
+		open++
+		if item.Status == tools.TodoInProgress && inProgress == "" {
+			inProgress = item.Content
+		}
+	}
+	if open == 0 {
+		return "", false
+	}
+	noun := "items"
+	if open == 1 {
+		noun = "item"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Your last reply made no tool call, but the todo checklist still has %d open %s", open, noun)
+	if inProgress != "" {
+		fmt.Fprintf(&b, ", including the in_progress item %q", inProgress)
+	}
+	b.WriteString(". Continue the task with tool calls, or reply without a tool call and state that the task is complete or blocked.")
+	return b.String(), true
 }
 
 func validateToolCalls(calls []model.ToolCall) error {

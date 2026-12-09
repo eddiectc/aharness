@@ -165,6 +165,24 @@ func TestHistoryNoticeKinds(t *testing.T) {
 	}
 }
 
+func TestHistoryTodoHintIsWarning(t *testing.T) {
+	events := []session.Event{
+		histEvent(t, 1, session.TypeRunStart, 0, runStartData{Model: "m"}),
+		histEvent(t, 2, session.TypeUserMessage, 1, userMessageData{Text: "todo hint", Source: sourceTodoHint}),
+	}
+	items, err := History(events)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items = %+v, want a run and a notice", items)
+	}
+	got := items[1]
+	if got.Kind != HistoryNotice || got.NoticeKind != NoticeWarning || got.Source != sourceTodoHint || got.Text != "todo hint" {
+		t.Fatalf("item = %+v, want a warning notice", got)
+	}
+}
+
 func TestHistoryMalformedKnownPayload(t *testing.T) {
 	events := []session.Event{{
 		Seq: 1, Type: session.TypeRunStart, Data: json.RawMessage(`{"model":`),

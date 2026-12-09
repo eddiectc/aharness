@@ -54,9 +54,12 @@ type runState struct {
 	lastElided       int
 	compactionTarget int
 	lengthStreak     int
-	failKey          string
-	failCount        int
-	finalized        bool
+	// todoNudged reports that the current streak of tool-call-free stops
+	// already appended one todo-hint. A tool round clears it.
+	todoNudged bool
+	failKey    string
+	failCount  int
+	finalized  bool
 	// Delegated children spend inside this run's call. Their tokens and cost
 	// fold into the run's totals; their turns never do.
 	subagentTurns        int

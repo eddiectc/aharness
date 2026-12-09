@@ -257,6 +257,7 @@ type runEndData struct {
 const (
 	sourceContinuationHint = "continuation-hint"
 	sourceStuckHint        = "stuck-hint"
+	sourceTodoHint         = "todo-hint"
 	sourceSteer            = "steer"
 	sourceInterruptHint    = "interrupt-hint"
 	// SourceSubagentSteer marks a composer line routed to a focused child from
