@@ -673,10 +673,21 @@ func TestRunLengthThenStopCompletes(t *testing.T) {
 // todo tool writes, and succeeds for every other tool.
 func todoToolset(t *testing.T, items []tools.TodoItem) *fakeToolset {
 	t.Helper()
+	return todoSequenceToolset(t, [][]tools.TodoItem{items})
+}
+
+// todoSequenceToolset records lists[i] on the i-th todo call (the last list
+// repeats), so a scripted run can close its checklist mid-run, and succeeds
+// for every other tool.
+func todoSequenceToolset(t *testing.T, lists [][]tools.TodoItem) *fakeToolset {
+	t.Helper()
+	call := 0
 	return &fakeToolset{exec: func(_ context.Context, name string, _ json.RawMessage) tools.Result {
 		if name != "todo" {
 			return tools.Success("ok")
 		}
+		items := lists[min(call, len(lists)-1)]
+		call++
 		details, err := jsonv2.Marshal(struct {
 			Items []tools.TodoItem `json:"items"`
 		}{Items: items})
@@ -707,28 +718,37 @@ func TestRunUnfinishedTodoHintContinuesOnce(t *testing.T) {
 			FinishReason: model.FinishToolCalls,
 		}},
 		{resp: model.Response{Text: "chart bound wired", FinishReason: model.FinishStop}},
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-2", "todo", `{"items":[]}`)},
+			FinishReason: model.FinishToolCalls,
+		}},
 		{resp: model.Response{Text: "all done", FinishReason: model.FinishStop}},
 	}}
-	items := []tools.TodoItem{
+	open := []tools.TodoItem{
 		{Content: "read the docs", Status: tools.TodoCompleted},
 		{Content: "wire the chart bound", Status: tools.TodoInProgress},
 		{Content: "update the docs", Status: tools.TodoPending},
 	}
-	store, res, err := runTask(t, cfg, comp, todoToolset(t, items))
+	done := []tools.TodoItem{
+		{Content: "read the docs", Status: tools.TodoCompleted},
+		{Content: "wire the chart bound", Status: tools.TodoCompleted},
+		{Content: "update the docs", Status: tools.TodoCompleted},
+	}
+	store, res, err := runTask(t, cfg, comp, todoSequenceToolset(t, [][]tools.TodoItem{open, done}))
 	if err != nil {
 		t.Fatalf("Run error = %v, want nil", err)
 	}
-	if res.Status != StopCompleted || res.FinalText != "all done" || res.CumulativeTurns != 3 {
+	if res.Status != StopCompleted || res.FinalText != "all done" || res.CumulativeTurns != 4 {
 		t.Fatalf("result = %+v", res)
 	}
-	if comp.calls != 3 {
-		t.Fatalf("model calls = %d, want 3", comp.calls)
+	if comp.calls != 4 {
+		t.Fatalf("model calls = %d, want 4", comp.calls)
 	}
 	hints := todoHints(t, store)
 	if len(hints) != 1 {
 		t.Fatalf("todo hints = %d, want 1", len(hints))
 	}
-	for _, want := range []string{"2 open items", "wire the chart bound"} {
+	for _, want := range []string{"2 open items", "wire the chart bound", "through `todo`", "blocked"} {
 		if !strings.Contains(hints[0].Text, want) {
 			t.Fatalf("hint %q does not name %q", hints[0].Text, want)
 		}
@@ -744,6 +764,61 @@ func TestRunUnfinishedTodoHintContinuesOnce(t *testing.T) {
 	}
 }
 
+// Four consecutive tool-free stops with open items append three hints, record
+// the unfinished_todo limit, and end stuck rather than completed.
+func TestRunUnfinishedTodoStreakStopsStuck(t *testing.T) {
+	cfg := testConfig()
+	comp := &fakeCompleter{steps: []scriptStep{
+		{resp: model.Response{
+			ToolCalls:    []model.ToolCall{toolCall("todo-1", "todo", `{"items":[]}`)},
+			FinishReason: model.FinishToolCalls,
+		}},
+		{resp: model.Response{Text: "preamble one", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "preamble two", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "preamble three", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "preamble four", FinishReason: model.FinishStop}},
+	}}
+	items := []tools.TodoItem{
+		{Content: "read the docs", Status: tools.TodoCompleted},
+		{Content: "wire the chart bound", Status: tools.TodoInProgress},
+		{Content: "update the docs", Status: tools.TodoPending},
+	}
+	store, res, err := runTask(t, cfg, comp, todoToolset(t, items))
+	if err != nil {
+		t.Fatalf("Run error = %v, want nil", err)
+	}
+	if res.Status != StopStuck || res.FinalText != "preamble four" || res.CumulativeTurns != 5 {
+		t.Fatalf("result = %+v", res)
+	}
+	if comp.calls != 5 {
+		t.Fatalf("model calls = %d, want 5", comp.calls)
+	}
+	hints := todoHints(t, store)
+	if len(hints) != 3 {
+		t.Fatalf("todo hints = %d, want 3", len(hints))
+	}
+	for i, hint := range hints {
+		for _, want := range []string{"2 open items", "wire the chart bound", "through `todo`", "blocked"} {
+			if !strings.Contains(hint.Text, want) {
+				t.Fatalf("hint %d %q does not name %q", i, hint.Text, want)
+			}
+		}
+	}
+	for _, want := range []string{"again", "stuck"} {
+		if !strings.Contains(hints[1].Text, want) {
+			t.Fatalf("repeat hint %q does not name %q", hints[1].Text, want)
+		}
+	}
+	limits := eventsByType(store, session.TypeLimit)
+	if len(limits) != 1 {
+		t.Fatalf("limit events = %d, want 1", len(limits))
+	}
+	limit := decodePayload[limitData](t, limits[0])
+	if limit.Kind != limitUnfinishedTodo || limit.Configured != maxTodoHints+1 || limit.Observed != maxTodoHints+1 {
+		t.Fatalf("limit = %+v, want kind %q configured %d observed %d", limit, limitUnfinishedTodo, maxTodoHints+1, maxTodoHints+1)
+	}
+}
+
 func TestRunTodoHintResetsAfterToolRound(t *testing.T) {
 	cfg := testConfig()
 	items := []tools.TodoItem{{Content: "ship the fix", Status: tools.TodoInProgress}}
@@ -753,22 +828,25 @@ func TestRunTodoHintResetsAfterToolRound(t *testing.T) {
 			FinishReason: model.FinishToolCalls,
 		}},
 		{resp: model.Response{Text: "paused once", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "paused twice", FinishReason: model.FinishStop}},
 		{resp: model.Response{
 			ToolCalls:    []model.ToolCall{toolCall("read-1", "read_file", `{"path":"a"}`)},
 			FinishReason: model.FinishToolCalls,
 		}},
-		{resp: model.Response{Text: "paused twice", FinishReason: model.FinishStop}},
-		{resp: model.Response{Text: "done", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "paused three", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "paused four", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "paused five", FinishReason: model.FinishStop}},
+		{resp: model.Response{Text: "paused six", FinishReason: model.FinishStop}},
 	}}
 	store, res, err := runTask(t, cfg, comp, todoToolset(t, items))
 	if err != nil {
 		t.Fatalf("Run error = %v, want nil", err)
 	}
-	if res.Status != StopCompleted || res.FinalText != "done" || comp.calls != 5 {
+	if res.Status != StopStuck || res.FinalText != "paused six" || comp.calls != 8 {
 		t.Fatalf("result = %+v, calls = %d", res, comp.calls)
 	}
-	if hints := todoHints(t, store); len(hints) != 2 {
-		t.Fatalf("todo hints = %d, want 2", len(hints))
+	if hints := todoHints(t, store); len(hints) != 5 {
+		t.Fatalf("todo hints = %d, want 5 (2 before the tool round, 3 after its reset)", len(hints))
 	}
 }
 
