@@ -289,7 +289,7 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 		return Response{}, err
 	}
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		data, err := readBodyCapped(resp.Body, resp.Body)
+		data, err := readBodyCapped(resp.Body)
 		if err != nil {
 			return Response{}, err
 		}

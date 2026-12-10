@@ -254,6 +254,36 @@ func TestIdleReaderAbandonedReadDoesNotTouchCallerBuffer(t *testing.T) {
 	}
 }
 
+func TestStreamingSuppliedClientElapsedFromRequestStart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Headers arrive well into the client's total budget, then the
+		// body stalls: the reported elapsed must be ~400ms (from request
+		// start), not the ~150ms since the body wrapper was installed.
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	adapter := NewOpenAIChatWithClient(srv.URL, testToken, testSessionID, testVersion, 0,
+		&http.Client{Timeout: 400 * time.Millisecond})
+	_, err := adapter.CompleteStream(t.Context(), Request{Model: "demo"}, StreamHandler{})
+	if err == nil {
+		t.Fatal("CompleteStream() error = nil, want supplied-client total timeout")
+	}
+	if !strings.Contains(err.Error(), "total http timeout after 4") {
+		t.Fatalf("error = %v, want elapsed ~400ms measured from request start", err)
+	}
+}
+
 type errReader struct{ err error }
 
 func (r errReader) Read([]byte) (int, error) { return 0, r.err }

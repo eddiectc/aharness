@@ -340,10 +340,10 @@ the adapter and are never exposed as deltas.
   streams are bounded only by the caller's context, the caps, and the guard.
 - Assistant text passes a loop guard before display: an exact cycle over at
   least 4 KiB, or a 1,024-word window at distinct ratio at most 0.20 after
-  32 KiB, aborts with `ErrStreamLoop` in a `PartialError`. The agent records
-  class `loop`, appends one `loop-hint`, and continues; a second consecutive
-  abort ends `protocol_error`. No tool call has executed, so a hinted retry
-  cannot duplicate side effects.
+  32 KiB (all-digit tokens never enter the window), aborts with
+  `ErrStreamLoop` in a `PartialError`. The agent records class `loop`,
+  appends one `loop-hint`, and continues; a second consecutive abort ends
+  `protocol_error`. No tool call has executed, so a hinted retry cannot duplicate side effects. Hosts can opt out with `WithStreamLoopGuard(false)`.
 - The durable transcript keeps the executed response: the `model_response`
   payload is capped at 1 MiB total canonical content, and the session line cap
   is 4 MiB so JSON escaping and envelope fields fit. A tool result's text stays

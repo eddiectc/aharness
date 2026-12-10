@@ -306,7 +306,7 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 		return Response{}, err
 	}
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		data, err := readBodyCapped(resp.Body, resp.Body)
+		data, err := readBodyCapped(resp.Body)
 		if err != nil {
 			return Response{}, err
 		}

@@ -273,21 +273,20 @@ func (t *httpTransport) responseError(resp *http.Response, body []byte) error {
 	return httpErr
 }
 
-// readBodyCapped reads and closes a non-SSE 2xx response body. The reader
-// may be wrapped (for example with the stream idle bound); closer is the
-// underlying response body.
-func readBodyCapped(r io.Reader, closer io.Closer) ([]byte, error) {
+// readBodyCapped reads and closes a non-SSE 2xx response body, which the
+// streaming path has already wrapped with the idle bound.
+func readBodyCapped(body io.ReadCloser) ([]byte, error) {
 	defer func() {
-		_ = closer.Close()
+		_ = body.Close()
 	}()
-	body, err := io.ReadAll(io.LimitReader(r, maxResponseBody+1))
+	data, err := io.ReadAll(io.LimitReader(body, maxResponseBody+1))
 	if err != nil {
 		return nil, &TransportError{Err: fmt.Errorf("read provider response: %w", err)}
 	}
-	if len(body) > maxResponseBody {
+	if len(data) > maxResponseBody {
 		return nil, &ProtocolError{Err: fmt.Errorf("provider response exceeds %d bytes", maxResponseBody)}
 	}
-	return body, nil
+	return data, nil
 }
 
 // countingReader counts bytes read for timeout diagnostics.

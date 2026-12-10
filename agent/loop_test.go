@@ -125,6 +125,12 @@ func TestHistoryPartialBytesReportsTrueCount(t *testing.T) {
 		histEvent(t, 4, session.TypeError, 0, errorData{
 			Class: errorClassTransport, Message: "boom", PartialText: "abc", PartialBytes: 3,
 		}),
+		histEvent(t, 5, session.TypeError, 0, errorData{
+			// A recorded partial longer than the history cap: capText adds
+			// its marker, and the shown count must exclude the marker bytes.
+			Class: errorClassTransport, Message: "boom",
+			PartialText: strings.Repeat("q", 100000), PartialBytes: 100000,
+		}),
 	}
 	items, err := History(events)
 	if err != nil {
@@ -138,6 +144,7 @@ func TestHistoryPartialBytesReportsTrueCount(t *testing.T) {
 		"partial assistant text (interrupted, 897183 bytes, showing first 65536 bytes)",
 		"partial assistant text (failed, 123456 bytes, showing first 65536 bytes)",
 		"partial assistant text (failed, 3 bytes)",
+		"partial assistant text (failed, 100000 bytes, showing first 65536 bytes)",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("history missing %q", want)
