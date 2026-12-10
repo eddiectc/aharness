@@ -254,6 +254,26 @@ func TestIdleReaderAbandonedReadDoesNotTouchCallerBuffer(t *testing.T) {
 	}
 }
 
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }
+
+func TestIdleReaderAnnotateUsesRequestStart(t *testing.T) {
+	r := &idleReader{
+		ctx:          context.Background(),
+		r:            errReader{err: context.DeadlineExceeded},
+		totalTimeout: time.Second,
+		started:      time.Now().Add(-200 * time.Millisecond),
+	}
+	_, err := r.Read(make([]byte, 4))
+	if err == nil || !strings.Contains(err.Error(), "total http timeout after 2") {
+		t.Fatalf("Read() error = %v, want elapsed measured from request start (~200ms)", err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v, want deadline preserved", err)
+	}
+}
+
 func TestBufferedTotalTimeoutNamedWithBytes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

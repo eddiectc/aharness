@@ -38,7 +38,9 @@ changes are called out under **Changed** and **Removed**.
   ([#79](https://github.com/eddiectc/aharness/issues/79)). The agent records
   a `loop` error with the true partial byte count, appends one `loop-hint`
   user message (new additive source value) and continues; a second
-  consecutive abort ends the run `protocol_error`. A silent stream fails
+  consecutive abort ends the run `protocol_error`. Hosts whose legitimate
+  long replies are highly templated can opt out with
+  `WithStreamLoopGuard(false)` or `DisableStreamLoopGuard`. A silent stream fails
   with `model.ErrStreamIdleTimeout` instead of the ambiguous client-timeout
   text, and every timeout error names the bound that fired and the bytes
   received. History partial-text notices now report the true received byte

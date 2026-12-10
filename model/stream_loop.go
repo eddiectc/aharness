@@ -25,9 +25,9 @@ const (
 // streamLoopGuard watches streamed assistant text for degenerate
 // repetition. It keeps a bounded tail for exact-cycle detection and a
 // sliding word window for low-information (semantic) repetition, where
-// the model rephrases the same few words without advancing. In the
-// semantic window an all-digit token collapses to one marker, so a
-// numbered loop still reads as repetition there.
+// the model rephrases the same few words without advancing. All-digit
+// tokens never enter the semantic window, so advancing numeric content
+// cannot by itself look like repetition there.
 type streamLoopGuard struct {
 	total     int
 	tail      []byte
@@ -76,17 +76,21 @@ func (g *streamLoopGuard) observe(delta string) bool {
 }
 
 // flushToken commits the pending word token to the sliding window. An
-// all-digit token collapses to "#" so numbered repetition stays visible.
+// all-digit token is dropped, not counted: numeric cells are advancing
+// content (table rows, counters), and counting them - collapsed or not -
+// makes legitimate structured output look like repetition. A numbered
+// loop still trips the window on its repeated words.
 func (g *streamLoopGuard) flushToken() {
 	if len(g.token) == 0 {
 		return
 	}
 	word := string(g.token)
-	if !g.tokenLong && isAllDigits(word) {
-		word = "#"
-	}
 	g.token = g.token[:0]
+	long := g.tokenLong
 	g.tokenLong = false
+	if !long && isAllDigits(word) {
+		return
+	}
 	if g.counts == nil {
 		g.counts = make(map[string]int)
 	}

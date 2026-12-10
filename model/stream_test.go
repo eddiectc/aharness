@@ -8,16 +8,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 )
 
-// newSSEServer serves one SSE body with the event-stream content type.
+// newSSEServer serves one SSE body with the event-stream content type. A
+// write that fails because the client went away (broken pipe, connection
+// reset) is expected when the consumer aborts the stream early, as the
+// loop-guard tests do on purpose; any other write error fails the test.
 func newSSEServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
-		if _, err := io.WriteString(w, body); err != nil {
+		if _, err := io.WriteString(w, body); err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
 			t.Errorf("write SSE body: %v", err)
 		}
 	}))

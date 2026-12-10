@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eddiectc/aharness/model"
@@ -277,7 +278,11 @@ func (b *historyBuilder) appendPartial(turn int, kind NoticeKind, state, text st
 	}
 	prefix := fmt.Sprintf("partial assistant text (%s, %d bytes", state, n)
 	if n > len(capped) {
-		prefix += fmt.Sprintf(", showing first %d bytes", len(capped))
+		shown := len(capped)
+		if at := strings.LastIndex(capped, truncationMarkerOpen); at >= 0 && truncatedBy(capped, maxHistoryItemBytes) {
+			shown = at
+		}
+		prefix += fmt.Sprintf(", showing first %d bytes", shown)
 	}
 	b.append(HistoryItem{
 		Kind:       HistoryNotice,

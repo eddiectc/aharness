@@ -86,6 +86,20 @@ func (a *OpenAIResponses) WithStreamIdleTimeout(timeout time.Duration) *OpenAIRe
 	}
 }
 
+// WithStreamLoopGuard returns a copy of the adapter with the streamed-text
+// loop guard enabled or disabled. The guard is on by default; disable it
+// only for workloads whose legitimate long replies are highly templated,
+// since a degenerate loop then runs to the response caps. The continuation
+// cache is not shared.
+func (a *OpenAIResponses) WithStreamLoopGuard(enabled bool) *OpenAIResponses {
+	transport := *a.transport
+	transport.loopGuard = enabled
+	return &OpenAIResponses{
+		transport:    &transport,
+		continuation: newContinuationCache(responsesReasoningBytes),
+	}
+}
+
 type responsesRequest struct {
 	Model           string              `json:"model"`
 	Instructions    string              `json:"instructions,omitempty"`
@@ -270,13 +284,12 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 	payload.Stream = true
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStream(streamCtx, payload)
+	resp, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
-	body := a.transport.idleBody(streamCtx, cancel, resp.Body)
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		data, err := readBodyCapped(body, resp.Body)
+		data, err := readBodyCapped(resp.Body, resp.Body)
 		if err != nil {
 			return Response{}, err
 		}
@@ -290,7 +303,7 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeResponsesStreamFull(body, stream, a.transport.token)
+	completion, err := consumeResponsesStreamFull(resp.Body, stream, a.transport.token, a.transport.loopGuard)
 	if err != nil {
 		return Response{}, err
 	}
@@ -429,14 +442,14 @@ func decodeResponsesCompletion(body []byte, token string) (responsesCompletion, 
 }
 
 func consumeResponsesStream(r io.Reader, stream StreamHandler, token string) (Response, error) {
-	completion, err := consumeResponsesStreamFull(r, stream, token)
+	completion, err := consumeResponsesStreamFull(r, stream, token, true)
 	if err != nil {
 		return Response{}, err
 	}
 	return completion.Response, nil
 }
 
-func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string) (responsesCompletion, error) {
+func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool) (responsesCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		emittedText  strings.Builder
@@ -477,7 +490,7 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string)
 			if emittedBytes+len(decoded.Delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("streamed text exceeds %d bytes", MaxCanonicalResponse)})
 			}
-			if loopGuard.observe(decoded.Delta) {
+			if loopGuardEnabled && loopGuard.observe(decoded.Delta) {
 				return fail(&ProtocolError{Err: fmt.Errorf("%w after %d bytes of repeated assistant text", ErrStreamLoop, loopGuard.total)})
 			}
 			emittedText.WriteString(decoded.Delta)

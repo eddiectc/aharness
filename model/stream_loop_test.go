@@ -92,10 +92,14 @@ func TestStreamLoopGuardLegitimateVariedText(t *testing.T) {
 
 func TestStreamLoopGuardNumericTablePasses(t *testing.T) {
 	// Rows differ only in digits: legitimate structured output, not a cycle.
+	// Sized past the semantic threshold so both detectors have their chance.
 	var b strings.Builder
 	b.WriteString("| run | p50 | p99 |\n|---|---|---|\n")
-	for i := 1; i <= 260; i++ {
+	for i := 1; i <= 2000; i++ {
 		fmt.Fprintf(&b, "| %d | %d.%02d | %d.%02d |\n", i, i%97, i%89, (i*7)%103, (i*3)%101)
+	}
+	if b.Len() < streamLoopSemanticMinBytes {
+		t.Fatalf("table = %d bytes, want past the semantic threshold", b.Len())
 	}
 	_, tripped := feedGuard(t, b.String(), 13)
 	if tripped {
@@ -139,6 +143,29 @@ func TestResponsesStreamLoopAbortsEarly(t *testing.T) {
 	}
 	if partial.Bytes == 0 || partial.Bytes >= 64<<10 {
 		t.Errorf("partial bytes = %d, want between 0 and 64KiB", partial.Bytes)
+	}
+}
+
+func TestChatStreamLoopGuardDisabledStreamsToCompletion(t *testing.T) {
+	delta := "Pin check the file and read it again now. "
+	var body strings.Builder
+	for i := 0; i < 3000; i++ {
+		fmt.Fprintf(&body, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":%q}}]}\n\n", delta)
+	}
+	body.WriteString("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+	body.WriteString("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2}}\n\n")
+	body.WriteString("data: [DONE]\n\n")
+	srv := newSSEServer(t, body.String())
+	adapter := NewOpenAIChat(srv.URL, testToken, testSessionID, testVersion, 0).WithStreamLoopGuard(false)
+	if adapter.transport.loopGuard {
+		t.Fatal("loopGuard = true, want disabled copy")
+	}
+	resp, err := adapter.CompleteStream(t.Context(), Request{Model: "demo"}, StreamHandler{})
+	if err != nil {
+		t.Fatalf("CompleteStream() error = %v, want success with guard disabled", err)
+	}
+	if want := strings.Repeat(delta, 3000); resp.Text != want {
+		t.Fatalf("text = %d bytes, want %d bytes of repeated text", len(resp.Text), len(want))
 	}
 }
 

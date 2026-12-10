@@ -277,6 +277,9 @@ type OpenAIModelOptions struct {
 	// without data; progressing streams are not bounded by it. Zero or a
 	// negative value selects model.DefaultStreamIdleTimeout.
 	StreamIdleTimeout time.Duration
+	// DisableStreamLoopGuard turns off the streamed-text loop guard.
+	// Leave it false unless legitimate long replies are highly templated.
+	DisableStreamLoopGuard bool
 }
 
 // OpenAIModel builds a Chat Completions or Responses adapter. Spec.BaseURL is
@@ -302,11 +305,17 @@ func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 		if opts.StreamIdleTimeout > 0 {
 			chat = chat.WithStreamIdleTimeout(opts.StreamIdleTimeout)
 		}
+		if opts.DisableStreamLoopGuard {
+			chat = chat.WithStreamLoopGuard(false)
+		}
 		completer = wrapInternalCompleter(chat)
 	case DialectResponses:
 		responses := model.NewOpenAIResponsesWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient)
 		if opts.StreamIdleTimeout > 0 {
 			responses = responses.WithStreamIdleTimeout(opts.StreamIdleTimeout)
+		}
+		if opts.DisableStreamLoopGuard {
+			responses = responses.WithStreamLoopGuard(false)
 		}
 		completer = wrapInternalCompleter(responses)
 	default:
@@ -386,6 +395,8 @@ type DiscoverModelOptions struct {
 	// StreamIdleTimeout bounds streaming silence; see OpenAIModelOptions.
 	// Zero or a negative value selects model.DefaultStreamIdleTimeout.
 	StreamIdleTimeout time.Duration
+	// DisableStreamLoopGuard turns off the loop guard; see OpenAIModelOptions.
+	DisableStreamLoopGuard bool
 }
 
 // DiscoverModel resolves a model through models.dev and returns a ready
@@ -429,12 +440,13 @@ func DiscoverModel(ctx context.Context, opts DiscoverModelOptions) (*ModelConfig
 		ImageInput:      boolPtr(entry.ImageInput),
 	}
 	return OpenAIModel(OpenAIModelOptions{
-		Spec:              spec,
-		APIKey:            opts.APIKey,
-		UserAgent:         opts.Catalog.UserAgent,
-		HTTPClient:        opts.HTTPClient,
-		Timeout:           opts.Timeout,
-		StreamIdleTimeout: opts.StreamIdleTimeout,
+		Spec:                   spec,
+		APIKey:                 opts.APIKey,
+		UserAgent:              opts.Catalog.UserAgent,
+		HTTPClient:             opts.HTTPClient,
+		Timeout:                opts.Timeout,
+		StreamIdleTimeout:      opts.StreamIdleTimeout,
+		DisableStreamLoopGuard: opts.DisableStreamLoopGuard,
 	})
 }
 

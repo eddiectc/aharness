@@ -86,6 +86,20 @@ func (a *OpenAIChat) WithStreamIdleTimeout(timeout time.Duration) *OpenAIChat {
 	}
 }
 
+// WithStreamLoopGuard returns a copy of the adapter with the streamed-text
+// loop guard enabled or disabled. The guard is on by default; disable it
+// only for workloads whose legitimate long replies are highly templated,
+// since a degenerate loop then runs to the response caps. The continuation
+// cache is not shared.
+func (a *OpenAIChat) WithStreamLoopGuard(enabled bool) *OpenAIChat {
+	transport := *a.transport
+	transport.loopGuard = enabled
+	return &OpenAIChat{
+		transport:    &transport,
+		continuation: newContinuationCache(func(s string) int { return len(s) }),
+	}
+}
+
 type chatRequest struct {
 	Model           string             `json:"model"`
 	Messages        []chatMessage      `json:"messages"`
@@ -287,13 +301,12 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 	payload.StreamOptions = &chatStreamOptions{IncludeUsage: true}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStream(streamCtx, payload)
+	resp, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
-	body := a.transport.idleBody(streamCtx, cancel, resp.Body)
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		data, err := readBodyCapped(body, resp.Body)
+		data, err := readBodyCapped(resp.Body, resp.Body)
 		if err != nil {
 			return Response{}, err
 		}
@@ -307,7 +320,7 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeChatStreamFull(body, stream)
+	completion, err := consumeChatStreamFull(resp.Body, stream, a.transport.loopGuard)
 	if err != nil {
 		return Response{}, err
 	}
@@ -409,14 +422,14 @@ func decodeChatCompletion(body []byte) (chatCompletion, error) {
 // consumeChatStream returns the canonical response for callers that do not
 // need the adapter-owned continuation copy.
 func consumeChatStream(r io.Reader, stream StreamHandler) (Response, error) {
-	completion, err := consumeChatStreamFull(r, stream)
+	completion, err := consumeChatStreamFull(r, stream, true)
 	if err != nil {
 		return Response{}, err
 	}
 	return completion.Response, nil
 }
 
-func consumeChatStreamFull(r io.Reader, stream StreamHandler) (chatCompletion, error) {
+func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled bool) (chatCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		text          strings.Builder
@@ -488,7 +501,7 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler) (chatCompletion, e
 			if text.Len()+argBytes+len(delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 			}
-			if loopGuard.observe(delta) {
+			if loopGuardEnabled && loopGuard.observe(delta) {
 				return fail(&ProtocolError{Err: fmt.Errorf("%w after %d bytes of repeated assistant text", ErrStreamLoop, loopGuard.total)})
 			}
 			text.WriteString(delta)

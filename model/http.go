@@ -54,6 +54,7 @@ type httpTransport struct {
 	// exactly as supplied.
 	headerTimeout time.Duration
 	streamIdle    time.Duration
+	loopGuard     bool
 	url           string
 	token         string
 	sessionID     string
@@ -110,6 +111,7 @@ func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent strin
 		sessionID:  sessionID,
 		userAgent:  userAgent,
 		streamIdle: DefaultStreamIdleTimeout,
+		loopGuard:  true,
 	}
 	if client == nil {
 		tr.client = &http.Client{Timeout: timeout}
@@ -166,9 +168,13 @@ func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
 }
 
 // postStream performs one POST and returns the open response for SSE
-// consumption. A non-2xx response is read, capped, redacted, and converted to a
-// typed error. The caller closes the body.
-func (t *httpTransport) postStream(ctx context.Context, payload any) (*http.Response, error) {
+// consumption, its body already wrapped with the stream idle bound. A
+// non-2xx response is read, capped, redacted, and converted to a typed
+// error. The caller closes the body. The idle wrapper's elapsed time is
+// measured from before the request, so a caller-supplied client's total
+// timeout is reported against the bound that actually fired.
+func (t *httpTransport) postStream(ctx context.Context, cancel context.CancelFunc, payload any) (*http.Response, error) {
+	started := time.Now()
 	resp, err := t.do(ctx, payload, true)
 	if err != nil {
 		return nil, err
@@ -176,9 +182,9 @@ func (t *httpTransport) postStream(ctx context.Context, payload any) (*http.Resp
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		// The streaming client carries no total timeout, so the error
 		// body gets the same idle bound as a streamed body.
-		readCtx, cancel := context.WithCancel(ctx)
-		body, readErr := io.ReadAll(io.LimitReader(t.idleBody(readCtx, cancel, resp.Body), maxErrorBody+1))
-		cancel()
+		readCtx, readCancel := context.WithCancel(ctx)
+		body, readErr := io.ReadAll(io.LimitReader(t.idleBody(readCtx, readCancel, resp.Body, started), maxErrorBody+1))
+		readCancel()
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, &TransportError{Err: fmt.Errorf("read provider error response: %w", readErr)}
@@ -188,8 +194,21 @@ func (t *httpTransport) postStream(ctx context.Context, payload any) (*http.Resp
 		}
 		return nil, t.responseError(resp, body)
 	}
+	resp.Body = &idleReadCloser{
+		Reader: t.idleBody(ctx, cancel, resp.Body, started),
+		closer: resp.Body,
+	}
 	return resp, nil
 }
+
+// idleReadCloser pairs the idle-bounded reader with the response body it
+// wraps, so closing it closes the underlying body.
+type idleReadCloser struct {
+	io.Reader
+	closer io.Closer
+}
+
+func (c *idleReadCloser) Close() error { return c.closer.Close() }
 
 func (t *httpTransport) do(ctx context.Context, payload any, stream bool) (*http.Response, error) {
 	if strings.TrimSpace(t.userAgent) == "" {
@@ -286,14 +305,14 @@ func (r *countingReader) Read(p []byte) (int, error) {
 // idleBody wraps a streaming response body with the stream idle bound and
 // total-timeout naming for a caller-supplied client. The wrapper is always
 // installed; a non-positive idle timeout reads through directly.
-func (t *httpTransport) idleBody(ctx context.Context, cancel context.CancelFunc, body io.Reader) io.Reader {
+func (t *httpTransport) idleBody(ctx context.Context, cancel context.CancelFunc, body io.Reader, started time.Time) io.Reader {
 	return &idleReader{
 		ctx:          ctx,
 		cancel:       cancel,
 		r:            body,
 		timeout:      t.streamIdle,
 		totalTimeout: t.timeout,
-		started:      time.Now(),
+		started:      started,
 	}
 }
 

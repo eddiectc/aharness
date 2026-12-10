@@ -131,12 +131,12 @@ the mapping of finish reasons, usage, and errors. It uses `http.NewRequestWithCo
 always closes and caps the response body at 1 MiB, and never uses
 `http.DefaultClient`. With no caller client, buffered requests carry a total
 client timeout (15 minutes by default, selectable on the adapter) while
-streaming requests carry none: response headers are bounded by the same value
-on the transport and the body by the stream idle timeout (Section 2.3). A
-caller-supplied client is used exactly as supplied on both paths and the
-adapter timeout argument is then ignored. A timeout error names the bound
-that fired (total or response-header), how long elapsed, and - for a body
-read - how many bytes had been received. Provider error bodies are capped and redacted before logging.
+streaming requests carry none: headers are bounded by the same value on the
+transport (unless the host replaced `http.DefaultTransport`) and the body by
+the stream idle timeout (Section 2.3). A caller-supplied client is used
+exactly as supplied on both paths and the adapter timeout argument is then
+ignored. A timeout error names the bound that fired (total or response-header),
+how long elapsed, and - for a body read - how many bytes had been received. Provider error bodies are capped and redacted before logging.
 
 | Layer | Owns |
 |---|---|
