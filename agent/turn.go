@@ -41,6 +41,9 @@ func (r *Runner) executeTurn(ctx context.Context, res *Result, st *runState, pro
 		if interrupted {
 			return r.handleModelInterrupt(res, st, err)
 		}
+		if errors.Is(err, model.ErrStreamLoop) {
+			return r.handleModelLoop(res, st, err)
+		}
 		if errors.Is(err, model.ErrContextOverflow) {
 			partialText, partialBytes := partialFromError(err)
 			if partialText == "" && partialBytes == 0 {
@@ -65,15 +68,16 @@ func (r *Runner) executeTurn(ctx context.Context, res *Result, st *runState, pro
 // handleModelInterrupt records an interactive interruption of a model call
 // and the hint that tells the next call why no response was recorded.
 func (r *Runner) handleModelInterrupt(res *Result, st *runState, err error) (bool, error) {
-	partialText, _ := partialFromError(err)
+	partialText, partialBytes := partialFromError(err)
 	reason := "interrupted by SIGINT"
 	if partialText != "" {
 		reason = "interrupted by SIGINT after partial output"
 	}
 	if rerr := r.record(session.TypeInterrupt, st.turns, "", interruptData{
-		Operation:   operationModel,
-		PartialText: partialText,
-		Reason:      reason,
+		Operation:    operationModel,
+		PartialText:  partialText,
+		PartialBytes: partialBytes,
+		Reason:       reason,
 	}); rerr != nil {
 		res.Err = rerr
 		return r.finishTerminal(res, st, StopInternalError, "failed to record a model interrupt")
@@ -91,6 +95,29 @@ func (r *Runner) handleModelInterrupt(res *Result, st *runState, err error) (boo
 	}
 	st.failKey = ""
 	st.failCount = 0
+	st.loopStreak = 0
+	return false, nil
+}
+
+// handleModelLoop records a streamed-text loop abort. The first abort in
+// a streak appends a loop hint and continues; the next consecutive abort
+// ends the run protocol_error. No tool call executed, so a hinted retry
+// is safe, and the streak bound keeps it cheap.
+func (r *Runner) handleModelLoop(res *Result, st *runState, err error) (bool, error) {
+	partialText, partialBytes := partialFromError(err)
+	if rerr := r.recordErrorWithPartial(st.turns, errorClassLoop, err.Error(), partialText, partialBytes); rerr != nil {
+		res.Err = rerr
+		return r.finishTerminal(res, st, StopInternalError, "failed to record a stream loop error")
+	}
+	st.loopStreak++
+	if st.loopStreak > maxLoopHints {
+		res.Err = fmt.Errorf("model call failed: %w", err)
+		return r.finishTerminal(res, st, StopProtocolError, fmt.Sprintf("model stream looped repeatedly: %v", err))
+	}
+	if rerr := r.recordUserMessage(st.turns, loopHint, sourceLoopHint, 0); rerr != nil {
+		res.Err = rerr
+		return r.finishTerminal(res, st, StopInternalError, "failed to record the loop hint")
+	}
 	return false, nil
 }
 
@@ -166,6 +193,16 @@ func (r *Runner) overflowRetry(ctx context.Context, res *Result, st *runState, f
 			return completion{}, false, errContinueRun
 		}
 		partialText, partialBytes := partialFromError(err)
+		if errors.Is(err, model.ErrStreamLoop) {
+			if eerr := r.recordErrorWithPartial(st.turns, errorClassLoop, err.Error(), partialText, partialBytes); eerr != nil {
+				res.Err = eerr
+				done, ferr := r.finishTerminal(res, st, StopInternalError, "failed to record a stream loop error")
+				return completion{}, done, ferr
+			}
+			res.Err = fmt.Errorf("model call failed: %w", err)
+			done, ferr := r.finishTerminal(res, st, StopProtocolError, fmt.Sprintf("model stream looped repeatedly: %v", err))
+			return completion{}, done, ferr
+		}
 		if eerr := r.recordErrorWithPartial(st.turns, errorClassOverflow, fmt.Sprintf("context overflow retry failed: %v", err), partialText, partialBytes); eerr != nil {
 			res.Err = eerr
 			done, ferr := r.finishTerminal(res, st, StopInternalError, "failed to record an error event")
@@ -283,6 +320,7 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 	}
 	st.turns++
 	st.runTurns++
+	st.loopStreak = 0
 	if r.cfg.Logger != nil {
 		r.cfg.Logger.Info("model response",
 			"turn", st.turns,

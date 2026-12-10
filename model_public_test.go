@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eddiectc/aharness"
 )
@@ -309,5 +310,41 @@ func TestCatalogRequiresUserAgent(t *testing.T) {
 	var configErr *aharness.ConfigError
 	if !errors.As(err, &configErr) || configErr.Field != "Catalog.UserAgent" {
 		t.Fatalf("error = %v, want ConfigError for Catalog.UserAgent", err)
+	}
+}
+
+func TestOpenAIModelStreamIdleTimeoutPlumbing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"part\"}}]}\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	mc, err := aharness.OpenAIModel(aharness.OpenAIModelOptions{
+		Spec: aharness.ModelSpec{
+			ID:            "openai-test",
+			Dialect:       aharness.DialectChat,
+			BaseURL:       server.URL,
+			ContextWindow: 10_000,
+		},
+		UserAgent:         "aharness-test/1.0",
+		HTTPClient:        server.Client(),
+		StreamIdleTimeout: 80 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("OpenAIModel: %v", err)
+	}
+	streamer, ok := mc.Completer.(aharness.StreamingModel)
+	if !ok {
+		t.Fatal("completer does not implement StreamingModel")
+	}
+	_, err = streamer.CompleteStream(context.Background(), aharness.Request{Model: "openai-test"}, aharness.StreamHandler{})
+	if !errors.Is(err, aharness.ErrStreamIdleTimeout) {
+		t.Fatalf("error = %T %v, want ErrStreamIdleTimeout through the facade", err, err)
 	}
 }

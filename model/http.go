@@ -23,9 +23,14 @@ const (
 	maxResponseBody = 1 << 20
 	// maxErrorBody is the largest provider error body retained for logs.
 	maxErrorBody = 4 << 10
-	// DefaultHTTPTimeout bounds one provider request, including body reads,
-	// unless the adapter constructor is given another timeout.
+	// DefaultHTTPTimeout bounds one buffered provider request, including
+	// body reads, unless the adapter constructor is given another timeout.
+	// Streaming requests made with the default client carry no total
+	// timeout; they are bounded by DefaultStreamIdleTimeout instead.
 	DefaultHTTPTimeout = 15 * time.Minute
+	// DefaultStreamIdleTimeout bounds how long a streaming response may go
+	// without producing data. Progressing streams are not bounded by it.
+	DefaultStreamIdleTimeout = 2 * time.Minute
 	// maxSSEEvent bounds one SSE event's data. A terminal Responses event
 	// wraps the full response in JSON.
 	maxSSEEvent = 4 << 20
@@ -36,13 +41,23 @@ const (
 )
 
 // httpTransport is the shared HTTP plumbing for the dialect adapters. Each
-// adapter owns one instance and therefore one http.Client.
+// adapter owns one instance and therefore one buffered client and one
+// streaming client.
 type httpTransport struct {
-	client    *http.Client
-	url       string
-	token     string
-	sessionID string
-	userAgent string
+	// client serves buffered requests. timeout is its total bound, or the
+	// caller-supplied client's Timeout when a client was supplied.
+	client       *http.Client
+	timeout      time.Duration
+	streamClient *http.Client
+	// headerTimeout is the ResponseHeaderTimeout of the default streaming
+	// transport; zero for a caller-supplied client, whose transport is used
+	// exactly as supplied.
+	headerTimeout time.Duration
+	streamIdle    time.Duration
+	url           string
+	token         string
+	sessionID     string
+	userAgent     string
 }
 
 // ValidateBaseURL checks an OpenAI-compatible endpoint. Empty selects
@@ -74,11 +89,14 @@ func ValidateBaseURL(raw string) error {
 // newHTTPTransport builds the request target and client for one adapter. An
 // empty baseURL selects DefaultBaseURL; a trailing slash on the base URL is
 // trimmed so the dialect path is appended exactly once. A non-positive timeout
-// selects DefaultHTTPTimeout.
+// selects DefaultHTTPTimeout for buffered requests and response headers.
 // newHTTPTransportWithClient is newHTTPTransport with an optional caller
-// client. A non-nil client replaces the bounded default and is used exactly as
-// supplied; a positive timeout on an otherwise unbounded client is applied to a
-// shallow copy so a caller-owned client is never mutated.
+// client. A non-nil client is used exactly as supplied for both paths and
+// the timeout argument is ignored, so a caller that wants a total bound on
+// streaming sets Client.Timeout itself. With no client, buffered requests
+// get the timeout as a total Client.Timeout while streaming requests get no
+// total timeout: their headers are bounded by the same value via the
+// transport and their bodies by the stream idle timeout.
 func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent string, timeout time.Duration, client *http.Client) *httpTransport {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
@@ -86,27 +104,39 @@ func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent strin
 	if timeout <= 0 {
 		timeout = DefaultHTTPTimeout
 	}
+	tr := &httpTransport{
+		url:        strings.TrimRight(baseURL, "/") + path,
+		token:      token,
+		sessionID:  sessionID,
+		userAgent:  userAgent,
+		streamIdle: DefaultStreamIdleTimeout,
+	}
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
-	} else if client.Timeout == 0 {
-		clone := *client
-		clone.Timeout = timeout
-		client = &clone
+		tr.client = &http.Client{Timeout: timeout}
+		tr.timeout = timeout
+		tr.streamClient = &http.Client{}
+		if def, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport := def.Clone()
+			transport.ResponseHeaderTimeout = timeout
+			tr.headerTimeout = timeout
+			tr.streamClient.Transport = transport
+		} else {
+			tr.streamClient.Timeout = timeout
+		}
+	} else {
+		tr.client = client
+		tr.streamClient = client
+		tr.timeout = client.Timeout
 	}
-	return &httpTransport{
-		client:    client,
-		url:       strings.TrimRight(baseURL, "/") + path,
-		token:     token,
-		sessionID: sessionID,
-		userAgent: userAgent,
-	}
+	return tr
 }
 
 // post marshals payload, performs one POST, and returns the capped response
 // body for dialect-specific decoding. HTTP and transport failures are
 // normalized into the typed errors the retry policy consumes.
 func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
-	resp, err := t.do(ctx, payload)
+	started := time.Now()
+	resp, err := t.do(ctx, payload, false)
 	if err != nil {
 		return nil, err
 	}
@@ -114,8 +144,12 @@ func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
 		_ = resp.Body.Close()
 	}()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	counting := &countingReader{r: resp.Body}
+	body, err := io.ReadAll(io.LimitReader(counting, maxResponseBody+1))
 	if err != nil {
+		if t.timeout > 0 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, &TransportError{Err: fmt.Errorf("read provider response: total http timeout after %s (%d bytes received): %w", time.Since(started).Round(time.Millisecond), counting.n, err)}
+		}
 		return nil, &TransportError{Err: fmt.Errorf("read provider response: %w", err)}
 	}
 	if len(body) > maxResponseBody {
@@ -131,12 +165,16 @@ func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
 // consumption. A non-2xx response is read, capped, redacted, and converted to a
 // typed error. The caller closes the body.
 func (t *httpTransport) postStream(ctx context.Context, payload any) (*http.Response, error) {
-	resp, err := t.do(ctx, payload)
+	resp, err := t.do(ctx, payload, true)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1))
+		// The streaming client carries no total timeout, so the error
+		// body gets the same idle bound as a streamed body.
+		readCtx, cancel := context.WithCancel(ctx)
+		body, readErr := io.ReadAll(io.LimitReader(t.idleBody(readCtx, cancel, resp.Body), maxErrorBody+1))
+		cancel()
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, &TransportError{Err: fmt.Errorf("read provider error response: %w", readErr)}
@@ -149,7 +187,7 @@ func (t *httpTransport) postStream(ctx context.Context, payload any) (*http.Resp
 	return resp, nil
 }
 
-func (t *httpTransport) do(ctx context.Context, payload any) (*http.Response, error) {
+func (t *httpTransport) do(ctx context.Context, payload any, stream bool) (*http.Response, error) {
 	if strings.TrimSpace(t.userAgent) == "" {
 		return nil, &ProtocolError{Err: ErrUserAgentRequired}
 	}
@@ -168,8 +206,26 @@ func (t *httpTransport) do(ctx context.Context, payload any) (*http.Response, er
 	req.Header.Set("x-opencode-session", t.sessionID)
 	req.Header.Set("User-Agent", t.userAgent)
 
-	resp, err := t.client.Do(req)
+	client := t.client
+	if stream {
+		client = t.streamClient
+	}
+	started := time.Now()
+	resp, err := client.Do(req)
 	if err != nil {
+		// A deadline with a live caller context fired inside the client:
+		// the total timeout on the buffered path, or the response-header
+		// timeout on the streaming path. Name the bound that fired; the
+		// caller context's own deadline is reported unchanged.
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			elapsed := time.Since(started).Round(time.Millisecond)
+			switch {
+			case stream && t.headerTimeout > 0:
+				return nil, &TransportError{Err: fmt.Errorf("await provider response headers: response header timeout after %s: %w", elapsed, err)}
+			case !stream && t.timeout > 0:
+				return nil, &TransportError{Err: fmt.Errorf("await provider response: total http timeout after %s: %w", elapsed, err)}
+			}
+		}
 		return nil, &TransportError{Err: err}
 	}
 	return resp, nil
@@ -194,12 +250,14 @@ func (t *httpTransport) responseError(resp *http.Response, body []byte) error {
 	return httpErr
 }
 
-// readBodyCapped reads and closes a non-SSE 2xx response body.
-func readBodyCapped(resp *http.Response) ([]byte, error) {
+// readBodyCapped reads and closes a non-SSE 2xx response body. The reader
+// may be wrapped (for example with the stream idle bound); closer is the
+// underlying response body.
+func readBodyCapped(r io.Reader, closer io.Closer) ([]byte, error) {
 	defer func() {
-		_ = resp.Body.Close()
+		_ = closer.Close()
 	}()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
+	body, err := io.ReadAll(io.LimitReader(r, maxResponseBody+1))
 	if err != nil {
 		return nil, &TransportError{Err: fmt.Errorf("read provider response: %w", err)}
 	}
@@ -207,6 +265,63 @@ func readBodyCapped(resp *http.Response) ([]byte, error) {
 		return nil, &ProtocolError{Err: fmt.Errorf("provider response exceeds %d bytes", maxResponseBody)}
 	}
 	return body, nil
+}
+
+// countingReader counts bytes read for timeout diagnostics.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	r.n += int64(n)
+	return n, err
+}
+
+// idleBody wraps a streaming response body with the stream idle bound. A
+// non-positive idle timeout returns the body unwrapped.
+func (t *httpTransport) idleBody(ctx context.Context, cancel context.CancelFunc, body io.Reader) io.Reader {
+	if t.streamIdle <= 0 {
+		return body
+	}
+	return &idleReader{ctx: ctx, cancel: cancel, r: body, timeout: t.streamIdle}
+}
+
+// idleReader fails a read that produces no data within timeout. The read
+// runs in a goroutine because an io.Reader read cannot be interrupted
+// otherwise; on expiry it cancels the request context so the blocked read
+// ends, and the buffered result channel lets that goroutine exit.
+type idleReader struct {
+	ctx      context.Context
+	cancel   context.CancelFunc
+	r        io.Reader
+	timeout  time.Duration
+	received int64
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := r.r.Read(p)
+		done <- result{n: n, err: err}
+	}()
+	timer := time.NewTimer(r.timeout)
+	defer timer.Stop()
+	select {
+	case res := <-done:
+		r.received += int64(res.n)
+		return res.n, res.err
+	case <-timer.C:
+		r.cancel()
+		return 0, fmt.Errorf("%w after %s with no data (%d bytes received)", ErrStreamIdleTimeout, r.timeout, r.received)
+	case <-r.ctx.Done():
+		return 0, r.ctx.Err()
+	}
 }
 
 // isEventStream reports whether a 2xx response carries SSE.

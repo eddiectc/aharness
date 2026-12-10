@@ -211,11 +211,12 @@ type limitData struct {
 }
 
 type interruptData struct {
-	Operation   string `json:"operation"`
-	CallID      string `json:"call_id,omitempty"`
-	Name        string `json:"name,omitempty"`
-	PartialText string `json:"partial_text,omitempty"`
-	Reason      string `json:"reason"`
+	Operation    string `json:"operation"`
+	CallID       string `json:"call_id,omitempty"`
+	Name         string `json:"name,omitempty"`
+	PartialText  string `json:"partial_text,omitempty"`
+	PartialBytes int    `json:"partial_bytes,omitzero"`
+	Reason       string `json:"reason"`
 }
 
 type errorData struct {
@@ -260,6 +261,7 @@ const (
 	sourceTodoHint         = "todo-hint"
 	sourceSteer            = "steer"
 	sourceInterruptHint    = "interrupt-hint"
+	sourceLoopHint         = "loop-hint"
 	// SourceSubagentSteer marks a composer line routed to a focused child from
 	// a host roster. It is exported because a host labels the child
 	// transcript entry by source.
@@ -297,6 +299,7 @@ const (
 	errorClassContentFilter = "content_filter"
 	errorClassOverflow      = "context_overflow"
 	errorClassInternal      = "internal"
+	errorClassLoop          = "loop"
 )
 
 const (
@@ -312,6 +315,11 @@ const (
 	// tool-call-free stops with open checklist items. The next such stop
 	// records an unfinished_todo limit and ends the run stuck.
 	maxTodoHints = 3
+	// maxLoopHints bounds the loop-hint continuations in one streak of
+	// consecutive stream-loop aborts. The next abort in the streak records
+	// a loop error and ends the run protocol_error. A successful model
+	// response clears the streak.
+	maxLoopHints = 1
 )
 
 // Truncation marker. capText appends exactly one suffix naming how many bytes

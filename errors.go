@@ -30,6 +30,10 @@ var (
 	ErrNoSuchChild      = errors.New("aharness: no such live child session")
 	// ErrAuth marks a provider 401 or 403; it is model.ErrAuth.
 	ErrAuth = model.ErrAuth
+	// ErrStreamLoop marks a streamed-text loop abort; it is model.ErrStreamLoop.
+	ErrStreamLoop = model.ErrStreamLoop
+	// ErrStreamIdleTimeout marks a silent stream; it is model.ErrStreamIdleTimeout.
+	ErrStreamIdleTimeout = model.ErrStreamIdleTimeout
 )
 
 // ConfigError describes an invalid Config or construction input.

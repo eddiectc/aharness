@@ -8,6 +8,44 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Changed
+
+- Streaming provider calls made with the default client no longer carry the
+  15-minute total `Client.Timeout` across the body read
+  ([#79](https://github.com/eddiectc/aharness/issues/79)). Buffered requests
+  keep the total bound; streaming requests are bounded by the response-header
+  timeout and a new 2-minute stream idle timeout
+  (`model.DefaultStreamIdleTimeout`, settable per adapter with
+  `WithStreamIdleTimeout` and through the facade
+  `OpenAIModelOptions.StreamIdleTimeout` /
+  `DiscoverModelOptions.StreamIdleTimeout`), so a slow-but-progressing stream
+  is not killed at 15 minutes. Migration: hosts that relied on
+  `OpenAIModelOptions.Timeout` as a total bound for streaming must set
+  `Config.ModelTimeout` for a per-call total, or supply an `HTTPClient` with
+  its own `Timeout`.
+- A caller-supplied `HTTPClient` is now used exactly as supplied on both the
+  buffered and streaming paths; the adapter timeout argument no longer
+  overwrites a zero `Client.Timeout` on a clone
+  ([#79](https://github.com/eddiectc/aharness/issues/79)). Migration: hosts
+  that passed both a custom client and `Timeout` expecting the timeout to be
+  applied to the client must set `Timeout` on the client itself.
+
+### Fixed
+
+- Degenerate streamed-text loops abort well before the 1 MiB response cap or
+  any time bound, with the new sentinel `model.ErrStreamLoop` (aliased as
+  `aharness.ErrStreamLoop`) naming the bytes fed
+  ([#79](https://github.com/eddiectc/aharness/issues/79)). The agent records
+  a `loop` error with the true partial byte count, appends one `loop-hint`
+  user message (new additive source value) and continues; a second
+  consecutive abort ends the run `protocol_error`. A silent stream fails
+  with `model.ErrStreamIdleTimeout` instead of the ambiguous client-timeout
+  text, and every timeout error names the bound that fired and the bytes
+  received. History partial-text notices now report the true received byte
+  count on both the `error` and `interrupt` paths (the interrupt event gains
+  an additive `partial_bytes` field); previously every truncated partial
+  read exactly 65536 bytes. No session schema version change.
+
 ## [v0.11.1] - 2026-12-09
 
 This is a patch release with one fix. Nothing is removed or renamed, no

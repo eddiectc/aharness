@@ -22,13 +22,17 @@ type OpenAIChat struct {
 // NewOpenAIChat constructs a Chat Completions adapter. An empty baseURL uses
 // DefaultBaseURL. An empty token omits the Authorization header. userAgent is
 // sent verbatim and is required. A non-positive timeout selects
-// DefaultHTTPTimeout.
+// DefaultHTTPTimeout as the buffered-request total and the streaming
+// response-header bound; streaming bodies are bounded by the stream idle
+// timeout instead of a total.
 func NewOpenAIChat(baseURL, token, sessionID, userAgent string, timeout time.Duration) *OpenAIChat {
 	return newOpenAIChat(baseURL, token, sessionID, userAgent, timeout, nil)
 }
 
 // NewOpenAIChatWithClient constructs a Chat Completions adapter that uses the
-// caller's HTTP client. A nil client selects the default bounded client.
+// caller's HTTP client exactly as supplied, for buffered and streaming
+// requests alike; the timeout argument is then ignored. A nil client selects
+// the default bounded clients.
 func NewOpenAIChatWithClient(baseURL, token, sessionID, userAgent string, timeout time.Duration, client *http.Client) *OpenAIChat {
 	return newOpenAIChat(baseURL, token, sessionID, userAgent, timeout, client)
 }
@@ -60,6 +64,22 @@ func (a *OpenAIChat) WithUserAgent(userAgent string) *OpenAIChat {
 	}
 	transport := *a.transport
 	transport.userAgent = userAgent
+	return &OpenAIChat{
+		transport:    &transport,
+		continuation: newContinuationCache(func(s string) int { return len(s) }),
+	}
+}
+
+// WithStreamIdleTimeout returns a copy of the adapter whose streaming
+// responses fail after timeout without data. Zero disables the idle bound
+// (the caller's context and the stream caps still apply); a negative value
+// selects DefaultStreamIdleTimeout. The continuation cache is not shared.
+func (a *OpenAIChat) WithStreamIdleTimeout(timeout time.Duration) *OpenAIChat {
+	if timeout < 0 {
+		timeout = DefaultStreamIdleTimeout
+	}
+	transport := *a.transport
+	transport.streamIdle = timeout
 	return &OpenAIChat{
 		transport:    &transport,
 		continuation: newContinuationCache(func(s string) int { return len(s) }),
@@ -265,16 +285,19 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 	payload := a.payload(req)
 	payload.Stream = true
 	payload.StreamOptions = &chatStreamOptions{IncludeUsage: true}
-	resp, err := a.transport.postStream(ctx, payload)
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	resp, err := a.transport.postStream(streamCtx, payload)
 	if err != nil {
 		return Response{}, err
 	}
+	body := a.transport.idleBody(streamCtx, cancel, resp.Body)
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		body, err := readBodyCapped(resp)
+		data, err := readBodyCapped(body, resp.Body)
 		if err != nil {
 			return Response{}, err
 		}
-		completion, err := decodeChatCompletion(body)
+		completion, err := decodeChatCompletion(data)
 		if err != nil {
 			return Response{}, err
 		}
@@ -284,7 +307,7 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeChatStreamFull(resp.Body, stream)
+	completion, err := consumeChatStreamFull(body, stream)
 	if err != nil {
 		return Response{}, err
 	}
@@ -406,6 +429,7 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler) (chatCompletion, e
 		order         []int
 		finishReason  string
 		usage         *chatUsage
+		loopGuard     streamLoopGuard
 	)
 	fail := func(err error) (chatCompletion, error) {
 		if emittedBytes > 0 {
@@ -463,6 +487,9 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler) (chatCompletion, e
 		if delta := choice.Delta.Content; delta != "" {
 			if text.Len()+argBytes+len(delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
+			}
+			if loopGuard.observe(delta) {
+				return fail(&ProtocolError{Err: fmt.Errorf("%w after %d bytes of repeated assistant text", ErrStreamLoop, loopGuard.total)})
 			}
 			text.WriteString(delta)
 			emittedText.WriteString(delta)
