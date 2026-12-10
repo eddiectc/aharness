@@ -273,6 +273,13 @@ type OpenAIModelOptions struct {
 	UserAgent  string
 	HTTPClient *http.Client
 	Timeout    time.Duration
+	// StreamIdleTimeout bounds how long a streaming response may go
+	// without data; progressing streams are not bounded by it. Zero or a
+	// negative value selects model.DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
+	// DisableStreamLoopGuard turns off the streamed-text loop guard.
+	// Leave it false unless legitimate long replies are highly templated.
+	DisableStreamLoopGuard bool
 }
 
 // OpenAIModel builds a Chat Completions or Responses adapter. Spec.BaseURL is
@@ -294,9 +301,23 @@ func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 	var completer Model
 	switch spec.Dialect {
 	case DialectChat:
-		completer = wrapInternalCompleter(model.NewOpenAIChatWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient))
+		chat := model.NewOpenAIChatWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient)
+		if opts.StreamIdleTimeout > 0 {
+			chat = chat.WithStreamIdleTimeout(opts.StreamIdleTimeout)
+		}
+		if opts.DisableStreamLoopGuard {
+			chat = chat.WithStreamLoopGuard(false)
+		}
+		completer = wrapInternalCompleter(chat)
 	case DialectResponses:
-		completer = wrapInternalCompleter(model.NewOpenAIResponsesWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient))
+		responses := model.NewOpenAIResponsesWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient)
+		if opts.StreamIdleTimeout > 0 {
+			responses = responses.WithStreamIdleTimeout(opts.StreamIdleTimeout)
+		}
+		if opts.DisableStreamLoopGuard {
+			responses = responses.WithStreamLoopGuard(false)
+		}
+		completer = wrapInternalCompleter(responses)
 	default:
 		return nil, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "OpenAIModel supports openai-chat or openai-responses"}
 	}
@@ -371,6 +392,11 @@ type DiscoverModelOptions struct {
 	BaseURL    string
 	HTTPClient *http.Client
 	Timeout    time.Duration
+	// StreamIdleTimeout bounds streaming silence; see OpenAIModelOptions.
+	// Zero or a negative value selects model.DefaultStreamIdleTimeout.
+	StreamIdleTimeout time.Duration
+	// DisableStreamLoopGuard turns off the loop guard; see OpenAIModelOptions.
+	DisableStreamLoopGuard bool
 }
 
 // DiscoverModel resolves a model through models.dev and returns a ready
@@ -414,11 +440,13 @@ func DiscoverModel(ctx context.Context, opts DiscoverModelOptions) (*ModelConfig
 		ImageInput:      boolPtr(entry.ImageInput),
 	}
 	return OpenAIModel(OpenAIModelOptions{
-		Spec:       spec,
-		APIKey:     opts.APIKey,
-		UserAgent:  opts.Catalog.UserAgent,
-		HTTPClient: opts.HTTPClient,
-		Timeout:    opts.Timeout,
+		Spec:                   spec,
+		APIKey:                 opts.APIKey,
+		UserAgent:              opts.Catalog.UserAgent,
+		HTTPClient:             opts.HTTPClient,
+		Timeout:                opts.Timeout,
+		StreamIdleTimeout:      opts.StreamIdleTimeout,
+		DisableStreamLoopGuard: opts.DisableStreamLoopGuard,
 	})
 }
 

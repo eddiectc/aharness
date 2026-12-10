@@ -19,6 +19,14 @@ var ErrUserAgentRequired = errors.New("user agent is required")
 // re-authentication or a different credential.
 var ErrAuth = errors.New("provider authentication failed")
 
+// ErrStreamLoop marks a streamed assistant text that degenerated into
+// repeated text and was aborted before the response caps were reached.
+var ErrStreamLoop = errors.New("provider stream text loop")
+
+// ErrStreamIdleTimeout marks a streamed response that produced no data
+// within the idle timeout. A progressing stream is not bounded by it.
+var ErrStreamIdleTimeout = errors.New("provider stream idle timeout")
+
 // HTTPError is a non-success HTTP response from a provider.
 type HTTPError struct {
 	StatusCode    int

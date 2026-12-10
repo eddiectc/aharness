@@ -61,6 +61,10 @@ type runState struct {
 	// maxTodoHints; the next such stop ends the run stuck. A tool round
 	// clears it.
 	todoStreak int
+	// loopStreak counts consecutive stream-loop aborts. The first appends
+	// one loop-hint; the next ends the run. A successful model response
+	// clears it.
+	loopStreak int
 	failKey    string
 	failCount  int
 	finalized  bool
@@ -409,6 +413,8 @@ const (
 	continuationHint = "Your previous response was truncated by the output length limit. Continue the task from where you left off without repeating completed work, and reply without a tool call when complete."
 
 	interruptHint = "The previous model call was interrupted by the user before it completed. No assistant response from that attempt is in the transcript. Continue the task from the durable transcript, or stop by replying without a tool call if you are blocked."
+
+	loopHint = "Your previous reply degenerated into repeated text and was stopped before it completed. No assistant response from that attempt is in the transcript. Continue the task without repeating that text, and use tool calls when action is needed."
 
 	repairMessage = "the harness restarted before this tool call returned; its side effect may or may not have occurred; verify the outcome before retrying"
 

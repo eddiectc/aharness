@@ -22,13 +22,17 @@ type OpenAIResponses struct {
 // NewOpenAIResponses constructs a Responses adapter. An empty baseURL uses
 // DefaultBaseURL. An empty token omits the Authorization header. userAgent is
 // sent verbatim and is required. A non-positive timeout selects
-// DefaultHTTPTimeout.
+// DefaultHTTPTimeout as the buffered-request total and the streaming
+// response-header bound; streaming bodies are bounded by the stream idle
+// timeout instead of a total.
 func NewOpenAIResponses(baseURL, token, sessionID, userAgent string, timeout time.Duration) *OpenAIResponses {
 	return newOpenAIResponses(baseURL, token, sessionID, userAgent, timeout, nil)
 }
 
 // NewOpenAIResponsesWithClient constructs a Responses adapter that uses the
-// caller's HTTP client. A nil client selects the default bounded client.
+// caller's HTTP client exactly as supplied, for buffered and streaming
+// requests alike; the timeout argument is then ignored. A nil client selects
+// the default bounded clients.
 func NewOpenAIResponsesWithClient(baseURL, token, sessionID, userAgent string, timeout time.Duration, client *http.Client) *OpenAIResponses {
 	return newOpenAIResponses(baseURL, token, sessionID, userAgent, timeout, client)
 }
@@ -60,6 +64,36 @@ func (a *OpenAIResponses) WithUserAgent(userAgent string) *OpenAIResponses {
 	}
 	transport := *a.transport
 	transport.userAgent = userAgent
+	return &OpenAIResponses{
+		transport:    &transport,
+		continuation: newContinuationCache(responsesReasoningBytes),
+	}
+}
+
+// WithStreamIdleTimeout returns a copy of the adapter whose streaming
+// responses fail after timeout without data. Zero disables the idle bound
+// (the caller's context and the stream caps still apply); a negative value
+// selects DefaultStreamIdleTimeout. The continuation cache is not shared.
+func (a *OpenAIResponses) WithStreamIdleTimeout(timeout time.Duration) *OpenAIResponses {
+	if timeout < 0 {
+		timeout = DefaultStreamIdleTimeout
+	}
+	transport := *a.transport
+	transport.streamIdle = timeout
+	return &OpenAIResponses{
+		transport:    &transport,
+		continuation: newContinuationCache(responsesReasoningBytes),
+	}
+}
+
+// WithStreamLoopGuard returns a copy of the adapter with the streamed-text
+// loop guard enabled or disabled. The guard is on by default; disable it
+// only for workloads whose legitimate long replies are highly templated,
+// since a degenerate loop then runs to the response caps. The continuation
+// cache is not shared.
+func (a *OpenAIResponses) WithStreamLoopGuard(enabled bool) *OpenAIResponses {
+	transport := *a.transport
+	transport.loopGuard = enabled
 	return &OpenAIResponses{
 		transport:    &transport,
 		continuation: newContinuationCache(responsesReasoningBytes),
@@ -248,16 +282,18 @@ func (a *OpenAIResponses) Complete(ctx context.Context, req Request) (Response, 
 func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, stream StreamHandler) (Response, error) {
 	payload := a.payload(req)
 	payload.Stream = true
-	resp, err := a.transport.postStream(ctx, payload)
+	streamCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	resp, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
 	if !isEventStream(resp.Header.Get("Content-Type")) {
-		body, err := readBodyCapped(resp)
+		data, err := readBodyCapped(resp.Body)
 		if err != nil {
 			return Response{}, err
 		}
-		completion, err := decodeResponsesCompletion(body, a.transport.token)
+		completion, err := decodeResponsesCompletion(data, a.transport.token)
 		if err != nil {
 			return Response{}, err
 		}
@@ -267,7 +303,7 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeResponsesStreamFull(resp.Body, stream, a.transport.token)
+	completion, err := consumeResponsesStreamFull(resp.Body, stream, a.transport.token, a.transport.loopGuard)
 	if err != nil {
 		return Response{}, err
 	}
@@ -406,19 +442,20 @@ func decodeResponsesCompletion(body []byte, token string) (responsesCompletion, 
 }
 
 func consumeResponsesStream(r io.Reader, stream StreamHandler, token string) (Response, error) {
-	completion, err := consumeResponsesStreamFull(r, stream, token)
+	completion, err := consumeResponsesStreamFull(r, stream, token, true)
 	if err != nil {
 		return Response{}, err
 	}
 	return completion.Response, nil
 }
 
-func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string) (responsesCompletion, error) {
+func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool) (responsesCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		emittedText  strings.Builder
 		emittedBytes int
 		reasoning    strings.Builder
+		loopGuard    streamLoopGuard
 	)
 	fail := func(err error) (responsesCompletion, error) {
 		if emittedBytes > 0 {
@@ -452,6 +489,9 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string)
 			}
 			if emittedBytes+len(decoded.Delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("streamed text exceeds %d bytes", MaxCanonicalResponse)})
+			}
+			if loopGuardEnabled && loopGuard.observe(decoded.Delta) {
+				return fail(&ProtocolError{Err: fmt.Errorf("%w after %d bytes of repeated assistant text", ErrStreamLoop, loopGuard.total)})
 			}
 			emittedText.WriteString(decoded.Delta)
 			emittedBytes += len(decoded.Delta)

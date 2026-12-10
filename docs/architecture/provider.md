@@ -127,10 +127,16 @@ thing to avoid. OpenAI Chat is a dialect, not a neutral standard, so it is not
 the canonical model either.
 
 Each adapter owns the wire format, authentication, tool-schema translation, and
-the mapping of finish reasons, usage, and errors. It uses one `http.Client` with
-a timeout and `http.NewRequestWithContext`, always closes and caps the response
-body at 1 MiB, and never uses `http.DefaultClient`. The client timeout defaults
-to 15 minutes and is selectable on the adapter. Provider error bodies are capped and redacted before logging.
+the mapping of finish reasons, usage, and errors. It uses `http.NewRequestWithContext`,
+always closes and caps the response body at 1 MiB, and never uses
+`http.DefaultClient`. With no caller client, buffered requests carry a total
+client timeout (15 minutes by default, selectable on the adapter) while
+streaming requests carry none: headers are bounded by the same value on the
+transport (unless the host replaced `http.DefaultTransport`) and the body by
+the stream idle timeout (Section 2.3). A caller-supplied client is used
+exactly as supplied on both paths and the adapter timeout argument is then
+ignored. A timeout error names the bound that fired (total or response-header),
+how long elapsed, and - for a body read - how many bytes had been received. Provider error bodies are capped and redacted before logging.
 
 | Layer | Owns |
 |---|---|
@@ -324,20 +330,26 @@ the adapter and are never exposed as deltas.
   thinking delta, any failure is terminal and is wrapped in `PartialError`
   carrying capped partial text and the emitted byte count; it is never retried,
   because a retry would duplicate the display and could duplicate tool calls.
-- Caps: 4 MiB per SSE event, 1 MiB for the assembled canonical response, 8 MiB
-  for the total stream, and 64 KiB for partial text on an interrupt or failed
-  stream. The event cap is larger than the response cap because a terminal
-  `response.completed` event wraps the full response in JSON. A response over
-  1 MiB is a `protocol_error` before any tool executes. Invalid JSON, duplicate
-  object names, and invalid UTF-8 are `protocol_error`. Error bodies are capped,
-  redacted, and never logged whole.
+- Caps: 4 MiB per SSE event, 1 MiB assembled response, 8 MiB total stream,
+  64 KiB partial text. The event cap exceeds the response cap because a
+  terminal event wraps the full response. Over-cap, invalid JSON, duplicate
+  names, and invalid UTF-8 are `protocol_error` before any tool executes.
+- A streaming body has no total timeout on the default client. Silence for
+  `DefaultStreamIdleTimeout` (2 minutes, or `WithStreamIdleTimeout`) fails
+  with `ErrStreamIdleTimeout` naming the bound and bytes received; progressing
+  streams are bounded only by the caller's context, the caps, and the guard.
+- Assistant text passes a loop guard before display: an exact cycle over at
+  least 4 KiB, or a 1,024-word window at distinct ratio at most 0.20 after
+  32 KiB (all-digit tokens never enter the window), aborts with
+  `ErrStreamLoop` in a `PartialError`. The agent records class `loop`,
+  appends one `loop-hint`, and continues; a second consecutive abort ends
+  `protocol_error`. No tool call has executed, so a hinted retry cannot duplicate side effects. Hosts can opt out with `WithStreamLoopGuard(false)`.
 - The durable transcript keeps the executed response: the `model_response`
   payload is capped at 1 MiB total canonical content, and the session line cap
   is 4 MiB so JSON escaping and envelope fields fit. A tool result's text stays
-  at 64 KiB; an image is a separate channel with its own 512 KiB encoded cap,
-  and its base64 plus envelope stays well inside one session line. This avoids a
-  mismatch where a large response is executed but its logged fields are
-  truncated, which would break resume.
+  at 64 KiB; an image is a separate channel with its own 512 KiB encoded cap.
+  This avoids a mismatch where a large response is executed but its logged
+  fields are truncated, which would break resume.
 - A failed stream after deltas appends one `error` event with the partial byte
   count and capped partial text; no `model_response` is written and the partial
   text is not projected. An interactive interrupt appends `interrupt` instead.

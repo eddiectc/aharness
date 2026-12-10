@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eddiectc/aharness/model"
@@ -138,7 +139,7 @@ func (b *historyBuilder) add(ev session.Event) error {
 		switch data.Source {
 		case sourceInterruptHint:
 			b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeInterrupt, Run: b.run, Turn: ev.Turn, Text: text, Source: data.Source})
-		case sourceContinuationHint, sourceStuckHint, sourceTodoHint:
+		case sourceContinuationHint, sourceStuckHint, sourceTodoHint, sourceLoopHint:
 			b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeWarning, Run: b.run, Turn: ev.Turn, Text: text, Source: data.Source})
 		default:
 			b.append(HistoryItem{Kind: HistoryUser, Run: b.run, Turn: ev.Turn, Source: data.Source, Text: text})
@@ -200,7 +201,7 @@ func (b *historyBuilder) add(ev session.Event) error {
 		}
 		b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeInterrupt, Run: b.run, Turn: ev.Turn, Text: capText(cleanText(text), maxErrorEventBytes)})
 		if data.PartialText != "" {
-			b.appendPartial(ev.Turn, NoticeInterrupt, "interrupted", data.PartialText)
+			b.appendPartial(ev.Turn, NoticeInterrupt, "interrupted", data.PartialText, data.PartialBytes)
 		}
 	case session.TypeError:
 		var data errorData
@@ -210,7 +211,7 @@ func (b *historyBuilder) add(ev session.Event) error {
 		text := fmt.Sprintf("%s error: %s", data.Class, data.Message)
 		b.append(HistoryItem{Kind: HistoryNotice, NoticeKind: NoticeError, Run: b.run, Turn: ev.Turn, Text: capText(cleanText(text), maxErrorEventBytes)})
 		if data.PartialText != "" {
-			b.appendPartial(ev.Turn, NoticeError, "failed", data.PartialText)
+			b.appendPartial(ev.Turn, NoticeError, "failed", data.PartialText, data.PartialBytes)
 		}
 	case session.TypeLimit:
 		var data limitData
@@ -269,14 +270,26 @@ func (b *historyBuilder) add(ev session.Event) error {
 	return nil
 }
 
-func (b *historyBuilder) appendPartial(turn int, kind NoticeKind, state, text string) {
+func (b *historyBuilder) appendPartial(turn int, kind NoticeKind, state, text string, totalBytes int) {
 	capped := capText(cleanText(text), maxHistoryItemBytes)
+	n := len(text)
+	if totalBytes > n {
+		n = totalBytes
+	}
+	prefix := fmt.Sprintf("partial assistant text (%s, %d bytes", state, n)
+	if n > len(capped) {
+		shown := len(capped)
+		if at := strings.LastIndex(capped, truncationMarkerOpen); at >= 0 && truncatedBy(capped, maxHistoryItemBytes) {
+			shown = at
+		}
+		prefix += fmt.Sprintf(", showing first %d bytes", shown)
+	}
 	b.append(HistoryItem{
 		Kind:       HistoryNotice,
 		NoticeKind: kind,
 		Run:        b.run,
 		Turn:       turn,
-		Text:       fmt.Sprintf("partial assistant text (%s, %d bytes):\n%s", state, len(text), capped),
+		Text:       fmt.Sprintf("%s):\n%s", prefix, capped),
 	})
 }
 

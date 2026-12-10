@@ -172,9 +172,10 @@ is the contract for hosts that mix levels today.
   non-empty call ID; for a dialect that supplies IDs, a missing or duplicate ID
   is `protocol_error` and is not repaired. Typed errors (`HTTPError`,
   `TransportError`, `ProtocolError`, `PartialError`, and context overflow) keep
-  retry policy in `agent`. The host resolves the catalog entry to its dialect,
-  base URL, and limits and wires the corresponding adapter. `WithSessionID` and
-  `WithUserAgent` return copied adapters; a host constructs the adapter with its
+  retry policy in `agent`. Stream failures also carry `ErrStreamLoop` and
+  `ErrStreamIdleTimeout` for caller branching. The host resolves the catalog entry to its dialect,
+  base URL, and limits and wires the corresponding adapter. `WithSessionID`,
+  `WithUserAgent`, `WithStreamIdleTimeout`, and `WithStreamLoopGuard` return copied adapters; a host constructs the adapter with its
   product identity or supplies one through `WithUserAgent`. The SDK never
   substitutes its own identity, and a request without one fails with
   `ErrUserAgentRequired`.
