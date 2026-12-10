@@ -8,6 +8,16 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.12.0] - 2026-12-10
+
+This is a minor release before `v1.0.0`. It changes streaming timeout
+behavior and the supplied-client rule under **Changed**, adds the stream
+loop guard, and fixes partial-text counts under **Fixed**. Nothing is
+removed or renamed. The session schema stays `2` (the new
+`interrupt.partial_bytes` field, `loop` error class, and `loop-hint`
+source value are additive), the toolset stays `toolset-v3`, the prompt
+template is unchanged, and `go.mod` is unchanged.
+
 ### Changed
 
 - Streaming provider calls made with the default client no longer carry the
