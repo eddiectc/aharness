@@ -275,12 +275,16 @@ func (b *historyBuilder) appendPartial(turn int, kind NoticeKind, state, text st
 	if totalBytes > n {
 		n = totalBytes
 	}
+	prefix := fmt.Sprintf("partial assistant text (%s, %d bytes", state, n)
+	if n > len(capped) {
+		prefix += fmt.Sprintf(", showing first %d bytes", len(capped))
+	}
 	b.append(HistoryItem{
 		Kind:       HistoryNotice,
 		NoticeKind: kind,
 		Run:        b.run,
 		Turn:       turn,
-		Text:       fmt.Sprintf("partial assistant text (%s, %d bytes):\n%s", state, n, capped),
+		Text:       fmt.Sprintf("%s):\n%s", prefix, capped),
 	})
 }
 

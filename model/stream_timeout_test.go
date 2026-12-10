@@ -192,6 +192,68 @@ func TestStreamingErrorBodyBoundedByIdle(t *testing.T) {
 	}
 }
 
+func TestStreamingSuppliedClientTotalTimeoutNamed(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	adapter := NewOpenAIChatWithClient(srv.URL, testToken, testSessionID, testVersion, 0,
+		&http.Client{Timeout: 150 * time.Millisecond})
+	_, err := adapter.CompleteStream(t.Context(), Request{Model: "demo"}, StreamHandler{})
+	if err == nil {
+		t.Fatal("CompleteStream() error = nil, want supplied-client total timeout")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %T %v, want context deadline preserved", err, err)
+	}
+	if !strings.Contains(err.Error(), "total http timeout") || !strings.Contains(err.Error(), "bytes received") {
+		t.Fatalf("error = %v, want bound and bytes received named for a supplied client", err)
+	}
+}
+
+// blockingReader blocks until released, then fills the buffer it was
+// handed. It ignores context, like a non-http RoundTripper body can.
+type blockingReader struct {
+	release chan struct{}
+	filled  chan struct{}
+}
+
+func (r *blockingReader) Read(p []byte) (int, error) {
+	<-r.release
+	for i := range p {
+		p[i] = 'x'
+	}
+	close(r.filled)
+	return len(p), nil
+}
+
+func TestIdleReaderAbandonedReadDoesNotTouchCallerBuffer(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	br := &blockingReader{release: make(chan struct{}), filled: make(chan struct{})}
+	r := &idleReader{ctx: ctx, cancel: cancel, r: br, timeout: 20 * time.Millisecond, started: time.Now()}
+	p := make([]byte, 8)
+	if _, err := r.Read(p); !errors.Is(err, ErrStreamIdleTimeout) {
+		t.Fatalf("Read() error = %v, want idle timeout", err)
+	}
+	close(br.release)
+	<-br.filled
+	for i, b := range p {
+		if b != 0 {
+			t.Fatalf("caller buffer byte %d = %q after abandoned read wrote into scratch, want untouched", i, b)
+		}
+	}
+	if _, err := r.Read(p); !errors.Is(err, ErrStreamIdleTimeout) {
+		t.Fatalf("second Read() error = %v, want the terminal idle error", err)
+	}
+}
+
 func TestBufferedTotalTimeoutNamedWithBytes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -121,7 +121,11 @@ func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent strin
 			tr.headerTimeout = timeout
 			tr.streamClient.Transport = transport
 		} else {
-			tr.streamClient.Timeout = timeout
+			// A host replaced http.DefaultTransport with a non-Transport
+			// RoundTripper: keep the no-total streaming rule and lose only
+			// the header bound, which the idle bound and caller context
+			// still cover.
+			tr.streamClient.Transport = http.DefaultTransport
 		}
 	} else {
 		tr.client = client
@@ -222,7 +226,7 @@ func (t *httpTransport) do(ctx context.Context, payload any, stream bool) (*http
 			switch {
 			case stream && t.headerTimeout > 0:
 				return nil, &TransportError{Err: fmt.Errorf("await provider response headers: response header timeout after %s: %w", elapsed, err)}
-			case !stream && t.timeout > 0:
+			case t.timeout > 0:
 				return nil, &TransportError{Err: fmt.Errorf("await provider response: total http timeout after %s: %w", elapsed, err)}
 			}
 		}
@@ -279,49 +283,92 @@ func (r *countingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// idleBody wraps a streaming response body with the stream idle bound. A
-// non-positive idle timeout returns the body unwrapped.
+// idleBody wraps a streaming response body with the stream idle bound and
+// total-timeout naming for a caller-supplied client. The wrapper is always
+// installed; a non-positive idle timeout reads through directly.
 func (t *httpTransport) idleBody(ctx context.Context, cancel context.CancelFunc, body io.Reader) io.Reader {
-	if t.streamIdle <= 0 {
-		return body
+	return &idleReader{
+		ctx:          ctx,
+		cancel:       cancel,
+		r:            body,
+		timeout:      t.streamIdle,
+		totalTimeout: t.timeout,
+		started:      time.Now(),
 	}
-	return &idleReader{ctx: ctx, cancel: cancel, r: body, timeout: t.streamIdle}
 }
 
 // idleReader fails a read that produces no data within timeout. The read
 // runs in a goroutine because an io.Reader read cannot be interrupted
 // otherwise; on expiry it cancels the request context so the blocked read
-// ends, and the buffered result channel lets that goroutine exit.
+// ends. The goroutine reads into a private scratch buffer, never the
+// caller's slice, so an abandoned read cannot mutate caller memory after
+// Read has returned; the reader is dead after an abandonment, so the
+// scratch is never reused underneath a live goroutine. Whether the
+// goroutine exits promptly still depends on the wrapped reader honouring
+// cancellation, as an http response body does. A deadline from a
+// caller-supplied client's total timeout is reworded to name that bound
+// and the bytes received, instead of the standard library's ambiguous
+// Client.Timeout text.
 type idleReader struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	r        io.Reader
-	timeout  time.Duration
-	received int64
+	ctx          context.Context
+	cancel       context.CancelFunc
+	r            io.Reader
+	timeout      time.Duration
+	totalTimeout time.Duration
+	started      time.Time
+	received     int64
+	scratch      []byte
+	dead         bool
+	termErr      error
 }
 
 func (r *idleReader) Read(p []byte) (int, error) {
+	if r.dead {
+		return 0, r.termErr
+	}
+	if r.timeout <= 0 {
+		n, err := r.r.Read(p)
+		r.received += int64(n)
+		return n, r.annotate(err)
+	}
+	if len(r.scratch) < len(p) {
+		r.scratch = make([]byte, len(p))
+	}
+	buf := r.scratch[:len(p)]
 	type result struct {
 		n   int
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		n, err := r.r.Read(p)
+		n, err := r.r.Read(buf)
 		done <- result{n: n, err: err}
 	}()
 	timer := time.NewTimer(r.timeout)
 	defer timer.Stop()
 	select {
 	case res := <-done:
+		copy(p, buf[:res.n])
 		r.received += int64(res.n)
-		return res.n, res.err
+		return res.n, r.annotate(res.err)
 	case <-timer.C:
 		r.cancel()
-		return 0, fmt.Errorf("%w after %s with no data (%d bytes received)", ErrStreamIdleTimeout, r.timeout, r.received)
+		r.dead = true
+		r.termErr = fmt.Errorf("%w after %s with no data (%d bytes received)", ErrStreamIdleTimeout, r.timeout, r.received)
+		return 0, r.termErr
 	case <-r.ctx.Done():
-		return 0, r.ctx.Err()
+		r.dead = true
+		r.termErr = r.ctx.Err()
+		return 0, r.termErr
 	}
+}
+
+// annotate rewords a caller-client total-timeout failure to name the bound.
+func (r *idleReader) annotate(err error) error {
+	if err != nil && r.totalTimeout > 0 && r.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("total http timeout after %s (%d bytes received): %w", time.Since(r.started).Round(time.Millisecond), r.received, err)
+	}
+	return err
 }
 
 // isEventStream reports whether a 2xx response carries SSE.

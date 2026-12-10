@@ -90,6 +90,19 @@ func TestStreamLoopGuardLegitimateVariedText(t *testing.T) {
 	}
 }
 
+func TestStreamLoopGuardNumericTablePasses(t *testing.T) {
+	// Rows differ only in digits: legitimate structured output, not a cycle.
+	var b strings.Builder
+	b.WriteString("| run | p50 | p99 |\n|---|---|---|\n")
+	for i := 1; i <= 260; i++ {
+		fmt.Fprintf(&b, "| %d | %d.%02d | %d.%02d |\n", i, i%97, i%89, (i*7)%103, (i*3)%101)
+	}
+	_, tripped := feedGuard(t, b.String(), 13)
+	if tripped {
+		t.Fatalf("guard tripped on a %d-byte numeric table", b.Len())
+	}
+}
+
 func TestStreamLoopGuardShortRepetitionPasses(t *testing.T) {
 	text := strings.Repeat("same line again. ", 20)
 	_, tripped := feedGuard(t, text, 5)

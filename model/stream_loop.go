@@ -25,8 +25,9 @@ const (
 // streamLoopGuard watches streamed assistant text for degenerate
 // repetition. It keeps a bounded tail for exact-cycle detection and a
 // sliding word window for low-information (semantic) repetition, where
-// the model rephrases the same few words without advancing. Digit runs
-// normalize to one marker so a numbered loop still reads as a cycle.
+// the model rephrases the same few words without advancing. In the
+// semantic window an all-digit token collapses to one marker, so a
+// numbered loop still reads as repetition there.
 type streamLoopGuard struct {
 	total     int
 	tail      []byte
@@ -114,9 +115,13 @@ func isAllDigits(s string) bool {
 // exactLoop reports whether the tail ends in a short unit repeated at
 // least streamLoopMinRepeats times over at least streamLoopMinSpan
 // bytes. The candidate period comes from the previous occurrence of the
-// tail's last 64 bytes, then the whole span is verified periodic.
+// tail's last 64 bytes, then the whole span is verified periodic on the
+// raw bytes: digit runs are not normalized here, because structured
+// text whose rows differ only in numbers (a table, CSV, JSON lines) is
+// legitimate output, not a cycle. Numbered loops are left to the
+// semantic window, where digit tokens collapse to one marker.
 func (g *streamLoopGuard) exactLoop() bool {
-	tail := normalizeDigitRuns(g.tail)
+	tail := g.tail
 	const probe = 64
 	if len(tail) < probe+streamLoopMinSpan {
 		return false
@@ -143,19 +148,4 @@ func (g *streamLoopGuard) exactLoop() bool {
 		}
 	}
 	return true
-}
-
-// normalizeDigitRuns replaces each run of ASCII digits with one '#'.
-func normalizeDigitRuns(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	for i := 0; i < len(b); i++ {
-		if b[i] >= '0' && b[i] <= '9' {
-			if i == 0 || b[i-1] < '0' || b[i-1] > '9' {
-				out = append(out, '#')
-			}
-			continue
-		}
-		out = append(out, b[i])
-	}
-	return out
 }
