@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/markusmobius/go-trafilatura/v2 v2.2.6
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.65.0
 )
 
 require (
@@ -22,6 +22,6 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/wasilibs/go-re2 v1.13.0 // indirect
 	github.com/yosssi/gohtml v0.0.0-20201013000340-ee4748c638f4 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
