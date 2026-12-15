@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	stdimage "image"
+	_ "image/jpeg" // registers the JPEG decoder for DecodeConfig and Decode
+	_ "image/png"  // registers the PNG decoder for DecodeConfig and Decode
 	"io"
 	"strings"
 
@@ -26,6 +30,12 @@ const (
 	// maxRecordedImageEdge bounds a recorded image dimension. The read_image
 	// tool delivers at most 2048 px, so anything larger is a corrupt log.
 	maxRecordedImageEdge = 8192
+	// maxDecodableRecordedPixels bounds decode validation, checked from the
+	// header before decoding so a decompression bomb drops without allocating.
+	maxDecodableRecordedPixels = 16_000_000
+	// undecodableImageMarker is appended to tool text when an image is
+	// dropped because it does not decode at its recorded type and dimensions.
+	undecodableImageMarker = "[image elided: recorded image did not decode at its recorded type and dimensions, or exceeds the decode pixel bound]"
 )
 
 // Project rebuilds the canonical model input from the event log. It is a pure
@@ -214,6 +224,34 @@ func project(events []session.Event, limits Limits, available []CustomTool) (Pro
 		}
 	}
 
+	// Drop retained undecodable images with a marker; forwarding one would
+	// fail at the provider every turn. Elided images carry no bytes here.
+	droppedImage := false
+	for i := range messages {
+		if len(messages[i].Images) == 0 {
+			continue
+		}
+		kept := make([]model.ImagePart, 0, len(messages[i].Images))
+		for _, img := range messages[i].Images {
+			if decodableImage(img.MediaType, img.Data, img.Width, img.Height) {
+				kept = append(kept, img)
+			} else {
+				droppedImage = true
+			}
+		}
+		if len(kept) != len(messages[i].Images) {
+			if len(kept) == 0 {
+				messages[i].Images = nil
+			} else {
+				messages[i].Images = kept
+			}
+			messages[i].Content += "\n" + undecodableImageMarker
+		}
+	}
+	if droppedImage {
+		estimated = estimateTokens(messages, len(schemas))
+	}
+
 	projection := Projection{
 		Messages:             messages,
 		Schemas:              schemas,
@@ -279,9 +317,11 @@ func elidedToolResult(name string, originalBytes int) string {
 	return fmt.Sprintf("[elided tool result %q: %d bytes]", name, originalBytes)
 }
 
-// projectImages decodes recorded tool images into canonical parts. A malformed
-// or unrepresentable image is a corrupt log, not a silent text fallback: the
-// model would otherwise answer about a picture it never saw.
+// projectImages decodes recorded tool images into canonical parts. A
+// structurally malformed or unrepresentable image is a corrupt log, not a
+// silent text fallback. A structurally sound entry whose bytes a full
+// decoder rejects is not fatal here: project elides it with a marker after
+// compaction, so one bad payload cannot wedge every later turn.
 func projectImages(data toolResultData) ([]model.ImagePart, error) {
 	if len(data.Images) == 0 {
 		return nil, nil
@@ -318,6 +358,34 @@ func projectImages(data toolResultData) ([]model.ImagePart, error) {
 		})
 	}
 	return out, nil
+}
+
+// decodableImage reports whether data fully decodes as mediaType at the
+// recorded dimensions. DecodeConfig alone accepts payloads a full decoder
+// rejects, such as a PNG whose scanlines disagree with its IHDR color type,
+// so recording and replay require the decode a provider performs. The edge
+// and pixel bounds are checked from the header before decoding, so an
+// oversized payload is refused without allocating its pixels.
+func decodableImage(mediaType string, data []byte, width, height int) bool {
+	cfg, format, err := stdimage.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	want := "jpeg"
+	if mediaType == model.MediaTypePNG {
+		want = "png"
+	} else if mediaType != model.MediaTypeJPEG {
+		return false
+	}
+	if format != want || cfg.Width != width || cfg.Height != height {
+		return false
+	}
+	if cfg.Width > maxRecordedImageEdge || cfg.Height > maxRecordedImageEdge ||
+		int64(cfg.Width)*int64(cfg.Height) > maxDecodableRecordedPixels {
+		return false
+	}
+	_, _, err = stdimage.Decode(bytes.NewReader(data))
+	return err == nil
 }
 
 func imageBytes(images []model.ImagePart) int {

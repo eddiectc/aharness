@@ -8,6 +8,30 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `read_image` and `tools.NormalizeImage` no longer forward an undecodable
+  PNG or JPEG byte for byte
+  ([#83](https://github.com/eddiectc/aharness/issues/83)). The passthrough
+  decision now follows a full decode (the header-only check still refuses
+  sources over 16 MP before decoding), so a truncated image or one whose
+  scanlines disagree with its declared color type is an `invalid_image`
+  tool failure the model can act on instead of a recorded success the
+  provider rejects on this and every later turn. The session recorder
+  likewise drops an image that does not decode at its recorded type and
+  dimensions, with the same marker in the recorded output - the backstop
+  for tools registered directly through `tools.Registry`, which bypass
+  facade normalization - and projection
+  elides a retained recorded image that does not decode with an
+  `[image elided: recorded image did not decode at its recorded type and
+  dimensions, or exceeds the decode pixel bound]` marker instead of
+  forwarding it, so a session recorded before this fix resumes instead of
+  looping on the same provider 400. Structurally corrupt recorded entries
+  (bad base64, byte-count mismatch, unsupported media type, absurd
+  dimensions) still fail projection. No public API or session schema
+  change; valid images pass through and project byte for byte exactly as
+  before.
+
 ## [v0.12.0] - 2026-12-10
 
 This is a minor release before `v1.0.0`. It changes streaming timeout

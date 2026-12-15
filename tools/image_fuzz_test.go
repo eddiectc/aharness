@@ -2,6 +2,8 @@ package tools
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	stdimage "image"
 	"image/jpeg"
 	"image/png"
@@ -18,6 +20,7 @@ func FuzzNormalizeImage(f *testing.F) {
 	f.Add([]byte("RIFF\x00\x00\x00\x00WEBP"))
 	f.Add(solidPNGBytes())
 	f.Add(solidJPEGBytes())
+	f.Add(mismatchedPNGBytes())
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 1<<20 {
@@ -38,6 +41,15 @@ func FuzzNormalizeImage(f *testing.F) {
 		}
 		if img.MediaType != "image/png" && img.MediaType != "image/jpeg" {
 			t.Fatalf("delivered unsupported media type %q", img.MediaType)
+		}
+		// A returned image is always recordable: it must survive the full
+		// decode a provider performs, at the delivered dimensions.
+		decoded, _, err := stdimage.Decode(bytes.NewReader(img.Data))
+		if err != nil {
+			t.Fatalf("delivered image does not decode: %v", err)
+		}
+		if b := decoded.Bounds(); b.Dx() != img.Width || b.Dy() != img.Height {
+			t.Fatalf("delivered image decodes to %dx%d, recorded %dx%d", b.Dx(), b.Dy(), img.Width, img.Height)
 		}
 	})
 }
@@ -60,4 +72,13 @@ func solidJPEGBytes() []byte {
 		panic(err)
 	}
 	return buf.Bytes()
+}
+
+// mismatchedPNGBytes rewrites the seed PNG's IHDR color type between 2 and 6
+// (CRC fixed), the header-valid but undecodable shape the fix targets.
+func mismatchedPNGBytes() []byte {
+	out := append([]byte(nil), solidPNGBytes()...)
+	out[25] ^= 4
+	binary.BigEndian.PutUint32(out[29:33], crc32.ChecksumIEEE(out[12:29]))
+	return out
 }

@@ -1,7 +1,13 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
+	stdimage "image"
+	"image/jpeg"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -40,8 +46,88 @@ func recordedImage(t *testing.T, media string, data []byte, w, h int) toolImageD
 	}
 }
 
+func encodedPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := img.PixOffset(x, y)
+			img.Pix[i+0] = uint8(x % 251)
+			img.Pix[i+1] = uint8(y % 241)
+			img.Pix[i+2] = 128
+			img.Pix[i+3] = 255
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// undecodablePNG rewrites a valid PNG's IHDR color type between truecolor (2)
+// and truecolor-with-alpha (6) and fixes the CRC. The header still decodes,
+// but the scanlines no longer match the declared layout.
+func undecodablePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	out := append([]byte(nil), encodedPNG(t, w, h)...)
+	out[25] ^= 4 // color type 2 <-> 6
+	binary.BigEndian.PutUint32(out[29:33], crc32.ChecksumIEEE(out[12:29]))
+	return out
+}
+
+// flatPNG encodes a valid solid w x h PNG. A flat over-bound image stays
+// small, so the fixture proves the pixel bound itself rejects it, not a
+// decode failure.
+func flatPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+	for i := range img.Pix {
+		img.Pix[i] = 0x80
+	}
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 0xFF
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func encodedJPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			i := img.PixOffset(x, y)
+			img.Pix[i+0] = uint8(x % 251)
+			img.Pix[i+1] = uint8(y % 241)
+			img.Pix[i+2] = 128
+			img.Pix[i+3] = 255
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// requireUndecodableFixture proves a recorded payload is structurally sound
+// (its header decodes) yet a full decoder rejects it.
+func requireUndecodableFixture(t *testing.T, src []byte) {
+	t.Helper()
+	if _, _, err := stdimage.DecodeConfig(bytes.NewReader(src)); err != nil {
+		t.Fatalf("fixture header does not decode: %v", err)
+	}
+	if _, _, err := stdimage.Decode(bytes.NewReader(src)); err == nil {
+		t.Fatal("fixture unexpectedly decodes fully")
+	}
+}
+
 func TestProjectToolImages(t *testing.T) {
-	raw := []byte("\x89PNG\r\n\x1a\npayload")
+	raw := encodedPNG(t, 4, 2)
 	events := []session.Event{
 		startEvent(t, "/workspace/project"),
 		newTestEvent(t, session.TypeUserMessage, 0, string(model.RoleUser), userMessageData{Text: "task", Source: "-task"}),
@@ -102,8 +188,70 @@ func TestProjectRejectsCorruptImagePayload(t *testing.T) {
 	}
 }
 
+// TestProjectElidesUndecodableRecordedImage is the replay half of the fix
+// for logs recorded before producers validated a full decode: a structurally
+// sound entry whose bytes no decoder accepts must not wedge every later
+// turn at the provider. It projects without the image and says so.
+func TestProjectElidesUndecodableRecordedImage(t *testing.T) {
+	jpegSrc := encodedJPEG(t, 64, 48)
+	pngSrc := encodedPNG(t, 4, 2)
+	tests := []struct {
+		name              string
+		image             toolImageData
+		assertUndecodable bool
+	}{
+		{"png color type mismatch", recordedImage(t, model.MediaTypePNG, undecodablePNG(t, 4, 2), 4, 2), true},
+		{"truncated jpeg", recordedImage(t, model.MediaTypeJPEG, jpegSrc[:len(jpegSrc)*9/10], 64, 48), true},
+		{"png bytes recorded as jpeg", recordedImage(t, model.MediaTypeJPEG, pngSrc, 4, 2), false},
+		{"png recorded at wrong dimensions", recordedImage(t, model.MediaTypePNG, pngSrc, 3, 2), false},
+		{"png over the decode pixel bound", recordedImage(t, model.MediaTypePNG, flatPNG(t, 4096, 4096), 4096, 4096), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.assertUndecodable {
+				raw, err := base64.StdEncoding.DecodeString(tc.image.Data)
+				if err != nil {
+					t.Fatalf("decode fixture: %v", err)
+				}
+				requireUndecodableFixture(t, raw)
+			}
+			events := []session.Event{
+				startEvent(t, "/workspace/project"),
+				newTestEvent(t, session.TypeUserMessage, 0, string(model.RoleUser), userMessageData{Text: "task", Source: "-task"}),
+			}
+			events = imageToolTurn(t, events, 1, "call_img", []toolImageData{tc.image})
+
+			proj, err := Project(events, Limits{MaxInputTokens: 1_000_000, CompactionTarget: 1_000_000})
+			if err != nil {
+				t.Fatalf("Project: %v", err)
+			}
+			if proj.ElidedResults != 0 {
+				t.Fatalf("ElidedResults = %d, want 0 compaction elisions", proj.ElidedResults)
+			}
+			var toolMsg *model.Message
+			for i := range proj.Messages {
+				if proj.Messages[i].Role == model.RoleTool {
+					toolMsg = &proj.Messages[i]
+				}
+			}
+			if toolMsg == nil {
+				t.Fatal("projection has no tool message")
+			}
+			if len(toolMsg.Images) != 0 {
+				t.Fatalf("undecodable recorded image projected %d image(s), want 0", len(toolMsg.Images))
+			}
+			if !strings.Contains(toolMsg.Content, "did not decode at its recorded type and dimensions") {
+				t.Errorf("tool content = %q, want an undecodable-image marker", toolMsg.Content)
+			}
+			if !strings.Contains(toolMsg.Content, "passthrough") {
+				t.Errorf("tool content = %q, want the recorded caption preserved", toolMsg.Content)
+			}
+		})
+	}
+}
+
 func TestProjectElidesOldImages(t *testing.T) {
-	raw := []byte("\x89PNG\r\n\x1a\npayload")
+	raw := encodedPNG(t, 2048, 976)
 	events := []session.Event{
 		startEvent(t, "/workspace/project"),
 		newTestEvent(t, session.TypeUserMessage, 0, string(model.RoleUser), userMessageData{Text: "task", Source: "-task"}),
