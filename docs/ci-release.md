@@ -49,7 +49,7 @@ are pinned in the workflow `env` block so CI matches the local gates:
 
 | Tool | Pin | Notes |
 |---|---|---|
-| Go | `go.mod` (`go 1.27.4`) | `actions/setup-go@v7` reads `go-version-file` |
+| Go | `go.mod` (`go 1.27.5`) | `actions/setup-go@v7` reads `go-version-file` |
 | goimports | `golang.org/x/tools` v0.51.0 | Falls back to `gofmt` only locally, never in CI |
 | golangci-lint | v2.15.0 (2026-10-16) | Via `golangci/golangci-lint-action@v9`; config is [.golangci.yml](../.golangci.yml) |
 | govulncheck | `golang.org/x/vuln` v1.9.0 | |

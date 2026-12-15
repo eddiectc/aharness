@@ -1,6 +1,6 @@
 module example.com/aharness-external
 
-go 1.27.4
+go 1.27.5
 
 require github.com/eddiectc/aharness v0.0.0
 
@@ -20,9 +20,9 @@ require (
 	github.com/rs/zerolog v1.35.1 // indirect
 	github.com/wasilibs/go-re2 v1.13.0 // indirect
 	github.com/yosssi/gohtml v0.0.0-20201013000340-ee4748c638f4 // indirect
-	golang.org/x/net v0.63.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
 
 replace github.com/eddiectc/aharness => ../..
