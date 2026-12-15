@@ -8,6 +8,15 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.12.1] - 2026-12-15
+
+This is a patch release with one fix. Nothing is removed or renamed, no
+public API changes, the session schema stays `2`, the toolset stays
+`toolset-v3`, the prompt template is unchanged, and `go.mod` raises the Go
+floor to 1.27.5 and `golang.org/x/net` to v0.65.0 for the
+GO-2026-7038/7049/7051/7052 security fixes, so consumers need Go 1.27.5 or
+later.
+
 ### Fixed
 
 - `read_image` and `tools.NormalizeImage` no longer forward an undecodable
