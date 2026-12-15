@@ -31,7 +31,7 @@ sessions, builtin and caller tools, model adapters, delegation, events, and
 typed results. The recorded contracts, including the public facade surface, are
 in [architecture.md §3.2.1](docs/architecture/facade.md#321-public-library-facade).
 
-This module requires Go 1.27.4 or later. Add it to an existing module; it ships
+This module requires Go 1.27.5 or later. Add it to an existing module; it ships
 no binary and needs no separate installation:
 
 ```sh

@@ -354,36 +354,57 @@ func toolResultEvent(call model.ToolCall, result tools.Result, duration time.Dur
 	if len(result.Details) > 0 {
 		details = safeArguments(result.Details)
 	}
+	images, undecodable := loggableImages(result.Images)
+	var output string
+	if undecodable {
+		// Reserve the marker's space under the cap, or capText would
+		// truncate the marker itself away on a full-length output.
+		prefix := capText(result.Output, maxEventTextBytes-len(undecodableImageMarker)-1)
+		if prefix == "" {
+			output = undecodableImageMarker
+		} else {
+			output = prefix + "\n" + undecodableImageMarker
+		}
+	} else {
+		output = capText(result.Output, maxEventTextBytes)
+	}
 	return toolResultData{
 		CallID:     call.ID,
 		Name:       call.Name,
 		OK:         result.OK,
 		Code:       result.Code,
-		Output:     capText(result.Output, maxEventTextBytes),
+		Output:     output,
 		Error:      capText(result.Error, maxEventTextBytes),
 		ExitCode:   result.ExitCode,
 		DurationMS: durationMS,
 		Truncated:  result.Truncated,
 		TimedOut:   result.TimedOut,
-		Images:     loggableImages(result.Images),
+		Images:     images,
 		Details:    details,
 	}
 }
 
 // loggableImages encodes tool images for the session log. An image that cannot
 // be recorded is dropped rather than written as a broken payload: an unsupported
-// type, a non-positive dimension, or an entry above tools.MaxImageBytes. The
-// text caption still tells the model what the tool returned.
-func loggableImages(images []tools.Image) []toolImageData {
+// type, a non-positive dimension, bytes a full decoder rejects at the recorded
+// dimensions, or an entry above tools.MaxImageBytes. The text caption still
+// tells the model what the tool returned, and the second result reports
+// whether an undecodable image was dropped so the caller can say so.
+func loggableImages(images []tools.Image) ([]toolImageData, bool) {
 	if len(images) == 0 {
-		return nil
+		return nil, false
 	}
+	undecodable := false
 	out := make([]toolImageData, 0, len(images))
 	for _, img := range images {
 		if len(img.Data) == 0 || len(img.Data) > tools.MaxImageBytes || img.Width <= 0 || img.Height <= 0 {
 			continue
 		}
 		if img.MediaType != model.MediaTypePNG && img.MediaType != model.MediaTypeJPEG {
+			continue
+		}
+		if !decodableImage(img.MediaType, img.Data, img.Width, img.Height) {
+			undecodable = true
 			continue
 		}
 		out = append(out, toolImageData{
@@ -395,7 +416,7 @@ func loggableImages(images []tools.Image) []toolImageData {
 			SHA256:    img.SHA256,
 		})
 	}
-	return out
+	return out, undecodable
 }
 
 func toolCompletedEvent(turn int, call model.ToolCall, payload toolResultData) ToolCompleted {

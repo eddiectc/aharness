@@ -48,6 +48,18 @@ func overPixelCapPNG(t *testing.T) []byte {
 	return out
 }
 
+// undecodablePNG rewrites a small PNG's IHDR color type between truecolor (2)
+// and truecolor-with-alpha (6) and fixes the CRC. The image is inside every
+// delivered cap and its header decodes, but its scanlines no longer match the
+// declared layout, so a full decode rejects it.
+func undecodablePNG(t *testing.T) []byte {
+	t.Helper()
+	out := capturePNG(t, 8, 8)
+	out[25] ^= 4 // color type 2 <-> 6
+	binary.BigEndian.PutUint32(out[29:33], crc32.ChecksumIEEE(out[12:29]))
+	return out
+}
+
 // screenshotTools registers one caller tool that returns src as its result.
 func screenshotTools(t *testing.T, src []byte, calls *int) *aharness.ToolsConfig {
 	t.Helper()
@@ -196,6 +208,7 @@ func TestCustomToolImageRejectionIsModelVisible(t *testing.T) {
 	}{
 		{"unsupported format", []byte("not an image\n"), "invalid_image"},
 		{"corrupt png", append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 8)...), "invalid_image"},
+		{"undecodable png inside passthrough limits", undecodablePNG(t), "invalid_image"},
 		{"over the source pixel cap", overPixelCapPNG(t), "too_large"},
 	}
 	for _, tc := range tests {
