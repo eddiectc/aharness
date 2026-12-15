@@ -130,6 +130,65 @@ func TestReadImagePassthrough(t *testing.T) {
 	}
 }
 
+// mismatchedColorTypePNG rewrites a valid PNG's IHDR color type between
+// truecolor (2) and truecolor-with-alpha (6) and fixes the CRC. The scanlines
+// keep the original layout, so the header still decodes but a full decode
+// rejects the pixel data count.
+func mismatchedColorTypePNG(t *testing.T, src []byte) []byte {
+	t.Helper()
+	out := append([]byte(nil), src...)
+	out[25] ^= 4 // color type 2 <-> 6
+	binary.BigEndian.PutUint32(out[29:33], crc32.ChecksumIEEE(out[12:29]))
+	return out
+}
+
+// requireHeaderOnlyCorrupt proves a fixture is inside the passthrough caps yet
+// undecodable: DecodeConfig accepts it and a full decode rejects it.
+func requireHeaderOnlyCorrupt(t *testing.T, src []byte) {
+	t.Helper()
+	if _, _, err := stdimage.DecodeConfig(bytes.NewReader(src)); err != nil {
+		t.Fatalf("fixture header does not decode: %v", err)
+	}
+	if _, _, err := stdimage.Decode(bytes.NewReader(src)); err == nil {
+		t.Fatal("fixture unexpectedly decodes fully")
+	}
+}
+
+func TestReadImageRejectsUndecodablePassthrough(t *testing.T) {
+	pngSrc := solidPNG(t, 64, 48)
+	jpegSrc := solidJPEG(t, 64, 48)
+	tests := []struct {
+		name string
+		file string
+		src  []byte
+	}{
+		{"png scanlines disagree with IHDR color type", "mismatch.png", mismatchedColorTypePNG(t, pngSrc)},
+		{"truncated png", "truncated.png", pngSrc[:len(pngSrc)*9/10]},
+		{"truncated jpeg", "truncated.jpg", jpegSrc[:len(jpegSrc)*9/10]},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			requireHeaderOnlyCorrupt(t, tc.src)
+			r, dir := newTestRegistry(t)
+			mustWriteFile(t, dir, tc.file, tc.src)
+
+			res := executeArgs(t, r, "read_image", map[string]any{"path": tc.file})
+			if res.OK {
+				t.Fatalf("read_image forwarded an undecodable image: code=%s", res.Code)
+			}
+			if res.Code != CodeInvalidImage {
+				t.Errorf("code = %s, want %s", res.Code, CodeInvalidImage)
+			}
+			if len(res.Images) != 0 {
+				t.Errorf("undecodable image returned %d image(s) with a failure", len(res.Images))
+			}
+			if _, err := r.NormalizeImage("screenshot", tc.src); !errors.Is(err, ErrInvalidImage) {
+				t.Errorf("NormalizeImage error = %v, want ErrInvalidImage", err)
+			}
+		})
+	}
+}
+
 func TestReadImageDownscalesLargeSource(t *testing.T) {
 	r, dir := newTestRegistry(t)
 	// 6 MP is over both delivered caps, so this exercises production decode,

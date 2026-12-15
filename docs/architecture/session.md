@@ -30,7 +30,17 @@ it on every turn. Compaction never mutates the log.
    version, so replay never depends on the current agent files.
 10. Image parts are carried only by tool messages, are excluded from the
     byte-based estimate in favor of a per-image patch estimate, and are dropped
-    from the retained window's predecessors before any text is elided.
+    from the retained window's predecessors before any text is elided. A
+    retained recorded image that does not decode at its recorded type and
+    dimensions - corrupt bytes, a type or dimension mismatch, or a payload
+    over the decode pixel bound - is dropped with an `[image elided:
+    recorded image did not decode at its recorded type and dimensions, or
+    exceeds the decode pixel bound]`
+    marker in the tool text, so a log recorded before producers required a
+    full decode resumes instead of failing at the provider on every turn.
+    The drop runs after compaction, so a dropped image's recorded dimensions
+    still count toward that pass's estimate and elided images are never
+    decoded. Structurally corrupt recorded entries still fail projection.
 
 ## 6.2 Budget policy
 

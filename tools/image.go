@@ -165,17 +165,19 @@ func normalizeImageBytes(label string, src []byte, textHint string) (normalizedI
 			ErrTooLarge, label, cfg.Width, cfg.Height, int64(cfg.Width)*int64(cfg.Height), maxImageSourcePixels)
 	}
 
+	// Decode fully before the passthrough decision: DecodeConfig accepts
+	// payloads a full decoder rejects, which the provider would refuse.
+	decoded, _, err := stdimage.Decode(bytes.NewReader(src))
+	if err != nil {
+		return normalizedImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
+	}
+
 	// A source that already fits every delivered limit is forwarded byte for
 	// byte, so a screenshot is not recompressed for nothing.
 	if (mediaType == model.MediaTypePNG || mediaType == model.MediaTypeJPEG) &&
 		cfg.Width <= maxImageEdge && cfg.Height <= maxImageEdge &&
 		int64(cfg.Width)*int64(cfg.Height) <= maxImagePixels && len(src) <= MaxImageBytes {
 		return newNormalizedImage(label, mediaType, cfg.Width, cfg.Height, len(src), src, mediaType, cfg.Width, cfg.Height, transformPassthrough)
-	}
-
-	decoded, _, err := stdimage.Decode(bytes.NewReader(src))
-	if err != nil {
-		return normalizedImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
 	}
 
 	w, h := fitImage(decoded.Bounds().Dx(), decoded.Bounds().Dy())

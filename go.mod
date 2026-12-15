@@ -1,6 +1,6 @@
 module github.com/eddiectc/aharness
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/markusmobius/go-trafilatura/v2 v2.2.6
