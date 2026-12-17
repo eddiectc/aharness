@@ -179,6 +179,11 @@ type Options struct {
 	// without reading the file.
 	ImageInput *bool
 	Spawning   Spawning
+	// MaxTaskBytes bounds one delegated task in bytes. 0 selects the default
+	// of 16 KiB (maxSubagentTaskBytes); a positive value replaces it. A
+	// negative value is a configuration error at facade/engine construction;
+	// a directly constructed Registry treats it as 0.
+	MaxTaskBytes int
 }
 
 // Schema returns the canonical declaration for one tool.

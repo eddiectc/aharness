@@ -214,6 +214,15 @@ func (r *Registry) executeDelegate(ctx context.Context, args []byte, call Call) 
 	return delegateResult(specs, outcome, ctx.Err() != nil)
 }
 
+// maxTaskBytes returns the effective delegated-task cap: the configured
+// positive value, or the 16 KiB default.
+func (r *Registry) maxTaskBytes() int {
+	if r.opts.MaxTaskBytes > 0 {
+		return r.opts.MaxTaskBytes
+	}
+	return maxSubagentTaskBytes
+}
+
 // validateDelegateTasks rejects the whole call before any task runs: a bad
 // agent, an over-cap task, or a duplicate or non-canonical child session.
 func (r *Registry) validateDelegateTasks(a DelegateArgs) ([]SubagentSpec, *Result) {
@@ -231,6 +240,7 @@ func (r *Registry) validateDelegateTasks(a DelegateArgs) ([]SubagentSpec, *Resul
 		known[agent.Name] = true
 	}
 	seenSessions := make(map[string]bool, len(a.Tasks))
+	taskLimit := r.maxTaskBytes()
 	specs := make([]SubagentSpec, len(a.Tasks))
 	for i, task := range a.Tasks {
 		agentName := strings.TrimSpace(task.Agent)
@@ -251,9 +261,9 @@ func (r *Registry) validateDelegateTasks(a DelegateArgs) ([]SubagentSpec, *Resul
 		if strings.TrimSpace(taskText) == "" {
 			return nil, resultPtr(invalidArgs("delegate", "task %d: task is required", i+1))
 		}
-		if len(taskText) > maxSubagentTaskBytes {
+		if len(taskText) > taskLimit {
 			return nil, resultPtr(invalidArgs("delegate", "task %d: task is %d bytes; the limit is %d",
-				i+1, len(taskText), maxSubagentTaskBytes))
+				i+1, len(taskText), taskLimit))
 		}
 		if sessionID != "" {
 			canonical, err := session.CanonicalID(sessionID)

@@ -8,6 +8,16 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `DelegationConfig.MaxTaskBytes`, and `tools.Options.MaxTaskBytes` for
+  component hosts, replaces the fixed 16 KiB delegated-task cap when positive
+  ([#86](https://github.com/eddiectc/aharness/issues/86)). Zero keeps 16 KiB
+  exactly, so existing hosts and recorded sessions are unchanged; a negative
+  value is a `ConfigError` at construction through the facade or engine. The
+  cap is host construction config, not recorded session state, and the `invalid_args` rejection names
+  the effective limit. The 16 KiB child-report cap is unchanged.
+
 ## [v0.12.1] - 2026-12-15
 
 This is a patch release with one fix. Nothing is removed or renamed, no

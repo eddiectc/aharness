@@ -77,7 +77,7 @@ comment on a field narrows these rules but never widens them.
 | Model identity | `ModelSpec`: `ID`, `Provider`, `Dialect`, `BaseURL`, `ContextWindow`, `MaxOutputTokens`, `InputLimit`, `ThinkingEfforts`, `Pricing`, `ImageInput`; `ModelConfig`: `Spec`, `Completer`, `NewCompleter`; `Pricing`: `Available`, `Currency`, `Unit`, `InputMicroUSD`, `OutputMicroUSD`, `CacheReadMicroUSD`, `CacheWriteMicroUSD`, `Source`, `FetchedAt`; `Usage`: `InputTokens`, `OutputTokens`, `CachedInputTokens`, `CacheWriteInputTokens`, `ReasoningOutputTokens`, `Reported` |
 | Discovery | `OpenAIModelOptions`: `Spec`, `APIKey`, `UserAgent`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `DiscoverModelOptions`: `Catalog`, `Provider`, `Model`, `APIKey`, `BaseURL`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `CatalogConfig`: `URL`, `StateDir`, `HTTPClient`, `TTL`, `Timeout`, `UserAgent`, `Validate`; `CatalogModel`: `ID`, `Name`, `Provider`, `Dialect`, `BaseURL`, `ContextWindow`, `InputLimit`, `MaxOutputTokens`, `ToolCall`, `Reasoning`, `ThinkingEfforts`, `ImageInput`, `Deprecated`, `Status`, `Unavailable`, `Pricing`, `Validate`; `Catalog`: `Lookup`, `Price`, `Usable`, `SortedModels`; `CatalogListing`: `Provider`, `FetchedAt`, `Models`, `Warnings`; helpers `ValidateCatalogURL`, `ValidateBaseURL`, `CatalogOptions.Validate` |
 | Tools | `Tool`: `Name`, `Description`, `InputSchema`, `Run`, `ConcurrencySafe`; `ToolResult`: `OK`, `Code`, `Output`, `Error`, `ExitCode`, `TimedOut`, `Truncated`, `Details`, `Image`; `ToolSchema`: `Name`, `Description`, `Parameters`; `ToolsConfig`: `Disable`, `RootGrant`, `Extra`, `WebSearch`, `WebFetch`, `Delegation`; `ToolRequest`: `Tool`, `Call`, `Intent`, `Turn`, `Session`, `Agent`, `Path`; `Deny`: `Reason`; `WebSearchConfig`: `BaseURL`, `Timeout`; `WebFetchConfig`: `Provider`, `Endpoint`, `Key`, `Timeout`, `UserAgent`, `AllowedOrigins`; helpers `TextResult`, `ErrorResult`, `Name*`, `NamesFor`, `ParseDelegateArgs`, `ParseTodoDetails`, `IntentLine` |
-| Delegation | `AgentDefinition`: `Name`, `Description`, `Prompt`, `Tools`, `Model`, `ThinkingEffort`, `MaxTurns`; `DelegationConfig`: `Agents`, `MaxSubagents`, `ResolveModel`, `ObserveChild`; `ChildTarget`: `CallID`, `Index`, `Agent`, `Session`, `Intent`, `Model`, `Effort`, `Tools` |
+| Delegation | `AgentDefinition`: `Name`, `Description`, `Prompt`, `Tools`, `Model`, `ThinkingEffort`, `MaxTurns`; `DelegationConfig`: `Agents`, `MaxSubagents`, `MaxTaskBytes`, `ResolveModel`, `ObserveChild`; `ChildTarget`: `CallID`, `Index`, `Agent`, `Session`, `Intent`, `Model`, `Effort`, `Tools` |
 | Enumerations | `Role`: `RoleSystem`, `RoleUser`, `RoleAssistant`, `RoleTool`; `FinishReason`: `FinishStop`, `FinishLength`, `FinishToolCalls`, `FinishContentFilter`, `FinishOther`; `StopReason`: `StopCompleted`, `StopMaxTurns`, `StopTokenLimit`, `StopTimeLimit`, `StopProviderError`, `StopProtocolError`, `StopStuck`, `StopInterrupted`, `StopInternalError`; `Dialect`: `DialectChat`, `DialectResponses`, `DialectCustom`; `ToolName`: the eight built-in names plus `ToolDelegate`; `NoticeKind`: `NoticeRetry`, `NoticeCompaction`, `NoticeLimit`, `NoticeInterrupt`, `NoticeRepair`, `NoticeWarning`, `NoticeError`, `Failure`; `Subagent*` status constants; `WebFetchProvider`: `WebFetchBuiltin`, `WebFetchCrawl4AI`; `EventKind*`; `TranscriptKind`: `TranscriptRun`, `TranscriptUser`, `TranscriptAssistant`, `TranscriptTool`, `TranscriptNotice` |
 | Errors and versions | Sentinels `ErrClosed`, `ErrBusy`, `ErrEmptyTask`, `ErrIteratorConsumed`, `ErrSessionNotFound`, `ErrSessionLocked`, `ErrInvalidSessionID`, `ErrModelRequired`, `ErrToolConflict`, `ErrToolMismatch`, `ErrSteeringFull`, `ErrNoSuchChild`, `ErrAuth`, `ErrStreamLoop`, `ErrStreamIdleTimeout`, `ErrModelUnavailable`; `ConfigError`: `Field`, `Value`, `Detail`; `ProviderError`: `StatusCode`, `Retryable`, `Err`; `SchemaVersion`, `Version()` |
 
@@ -206,8 +206,16 @@ Behavioral rules that the field lists do not show:
   different contract. A recorded toolset version the binary does not support is
   rejected, not approximated.
 
-**Large child reports.** The 16 KiB task and child-report caps are part of the
-parent-context budget and stay fixed. To return more, the child writes a
+**Large child reports.** The child-report cap stays fixed at 16 KiB as part of
+the parent-context budget. The delegated-task cap is the same 16 KiB by
+default, and a host replaces it with a positive `DelegationConfig.MaxTaskBytes`
+(zero keeps the default; a negative value is a `ConfigError`). A task travels
+in one model response, so the 1 MiB response cap (which also counts the
+surrounding call envelope) is the effective ceiling: a task whose response
+exceeds it fails the run before `delegate` executes, rather than rejecting the
+call, so a `MaxTaskBytes` above the cap is unreachable. The task cap is host
+construction config, not recorded session state, so a host supplies it again on
+Resume and Fork. To return more than the report cap, the child writes a
 host-routed report file and returns its path in the bounded report:
 
 1. Register a custom `write_report` tool whose `Run` derives the target from
@@ -215,8 +223,9 @@ host-routed report file and returns its path in the bounded report:
    writes it, and returns a short result naming the workspace-relative path.
    The path must not come from model-supplied arguments.
 2. Grant the tool only to the child definitions that need it.
-3. Keep the delegated task and the child's final report at or below 16 KiB; the
-   report names the file and carries the summary.
+3. Keep the delegated task at or below the effective task limit (16 KiB by
+   default, or `MaxTaskBytes` when positive) and the child's final report at or
+   below 16 KiB; the report names the file and carries the summary.
 4. Read the file with `read_file` (60 KiB per page with `offset` continuation)
    or host-side. A file under `Workspace` is reachable by the built-in tool; a
    file under `StateDir` is not when the state directory is outside the

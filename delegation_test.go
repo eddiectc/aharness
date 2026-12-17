@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -307,6 +308,108 @@ func (m *toolCallingChild) Complete(_ context.Context, _ aharness.Request) (ahar
 		}, nil
 	}
 	return aharness.Response{Text: "child done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}}, nil
+}
+
+func TestDelegationMaxTaskBytes(t *testing.T) {
+	const configured = 20 << 10
+	tests := []struct {
+		name         string
+		limit        int
+		taskBytes    int
+		wantOK       bool
+		wantChildren int
+	}{
+		{name: "default admits a task at 16 KiB", limit: 0, taskBytes: 16 << 10, wantOK: true, wantChildren: 1},
+		{name: "default rejects a task over 16 KiB", limit: 0, taskBytes: 16<<10 + 1, wantOK: false, wantChildren: 0},
+		{name: "configured admits a task at the limit", limit: configured, taskBytes: configured, wantOK: true, wantChildren: 1},
+		{name: "configured rejects a task over the limit", limit: configured, taskBytes: configured + 1, wantOK: false, wantChildren: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			usage := aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+			parent := &scriptedModel{responses: []aharness.Response{
+				{
+					ToolCalls: []aharness.ToolCall{{
+						ID:        "d1",
+						Name:      "delegate",
+						Arguments: delegateArgs(map[string]string{"agent": "reader", "task": strings.Repeat("a", tc.taskBytes)}),
+					}},
+					FinishReason: aharness.FinishToolCalls,
+					Usage:        usage,
+				},
+				{Text: "done", FinishReason: aharness.FinishStop, Usage: usage},
+			}}
+			modelCfg := testModel(parent)
+			modelCfg.NewCompleter = func(string) aharness.Model {
+				return &scriptedModel{responses: []aharness.Response{
+					{Text: "child done", FinishReason: aharness.FinishStop, Usage: usage},
+				}}
+			}
+			ag, err := aharness.New(context.Background(), aharness.Config{
+				Workspace: t.TempDir(),
+				StateDir:  t.TempDir(),
+				UserAgent: "aharness-test/1.0",
+				Model:     modelCfg,
+				Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{
+					MaxTaskBytes: tc.limit,
+					Agents: []aharness.AgentDefinition{{
+						Name:        "reader",
+						Description: "Reader.",
+						Prompt:      "Read and report.",
+						Tools:       []aharness.ToolName{aharness.ToolReadFile},
+					}},
+				}},
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer func() { _ = ag.Close() }()
+			run, err := ag.Start(context.Background(), "delegate", aharness.RunOptions{})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			children := 0
+			sawDelegate := false
+			delegateOK := false
+			delegateCode, delegateError := "", ""
+			for ev, err := range run.Events() {
+				if err != nil {
+					t.Fatalf("event: %v", err)
+				}
+				switch ev := ev.(type) {
+				case aharness.SubagentStarted:
+					children++
+				case aharness.ToolCompleted:
+					if ev.Name == "delegate" {
+						sawDelegate = true
+						delegateOK = ev.OK
+						delegateCode = ev.Code
+						delegateError = ev.Error
+					}
+				}
+			}
+			if !sawDelegate {
+				t.Fatal("no delegate ToolCompleted event")
+			}
+			if delegateOK != tc.wantOK {
+				t.Fatalf("delegate ok = %v code=%s error=%q, want ok=%v for a %d-byte task with limit %d", delegateOK, delegateCode, delegateError, tc.wantOK, tc.taskBytes, tc.limit)
+			}
+			if children != tc.wantChildren {
+				t.Fatalf("children started = %d, want %d", children, tc.wantChildren)
+			}
+			if tc.wantOK {
+				return
+			}
+			wantLimit := tc.limit
+			if wantLimit == 0 {
+				wantLimit = 16 << 10
+			}
+			want := fmt.Sprintf("task is %d bytes; the limit is %d", tc.taskBytes, wantLimit)
+			if delegateCode != "invalid_args" || !strings.Contains(delegateError, want) {
+				t.Fatalf("delegate code=%s error=%q, want invalid_args containing %q", delegateCode, delegateError, want)
+			}
+		})
+	}
 }
 
 // newObservingAgent opens a facade agent whose delegation config is supplied by

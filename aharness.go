@@ -566,6 +566,9 @@ func validateDelegationDefinitions(cfg *DelegationConfig, enabled map[ToolName]b
 	if cfg.MaxSubagents < -1 {
 		return &ConfigError{Field: "Tools.Delegation.MaxSubagents", Detail: "must be -1 or greater"}
 	}
+	if cfg.MaxTaskBytes < 0 {
+		return &ConfigError{Field: "Tools.Delegation.MaxTaskBytes", Detail: "must not be negative"}
+	}
 	seen := make(map[string]bool, len(cfg.Agents))
 	for i, def := range cfg.Agents {
 		if err := agent.ValidateAgentName(def.Name); err != nil {

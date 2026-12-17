@@ -282,6 +282,9 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 	if cfg != nil && cfg.WebFetch != nil {
 		setup.options.WebTimeout = cfg.WebFetch.Timeout
 	}
+	if cfg != nil && cfg.Delegation != nil {
+		setup.options.MaxTaskBytes = cfg.Delegation.MaxTaskBytes
+	}
 	setup.options.UserAgent = userAgent
 	setup.factory = func(ws *tools.Workspace, sessionID, workDir, tmpDir string) (*tools.Registry, error) {
 		opts := setup.options

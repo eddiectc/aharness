@@ -142,6 +142,7 @@ name, not assume the facade's shape:
 | Prompt append | `Config.Instructions` | `engine.Spec.AppendPrompt` ↔ `agent.Config.AppendedPrompt` ↔ recorded `session_start.appended_prompt`; provenance only, never a replay key, carried to fresh children; the `agent` layer never appends the text |
 | Root tool offer | `ToolsConfig.RootGrant` | `engine.Spec.RootGrant` ↔ recorded `session_start.root_tools` |
 | Agent name | `Config.AgentName` | `engine.Spec.Agent` ↔ `agent.Config.Agent` |
+| Delegated task cap | `DelegationConfig.MaxTaskBytes` | `engine.Spec.ToolOptions.MaxTaskBytes` ↔ `tools.Options.MaxTaskBytes`; 0 keeps the 16 KiB default, a negative value is a `ConfigError`, never recorded |
 
 Effort type unification and field renames are deliberately deferred; this table
 is the contract for hosts that mix levels today.

@@ -36,6 +36,9 @@ func Open(ctx context.Context, spec Spec) (*Host, error) {
 	if spec.MaxSubagents < -1 {
 		return nil, configError("MaxSubagents", "must be -1 or greater")
 	}
+	if spec.ToolOptions.MaxTaskBytes < 0 {
+		return nil, configError("ToolOptions.MaxTaskBytes", "must not be negative")
+	}
 	spec.Identity = strings.TrimSpace(spec.Identity)
 	if spec.Identity == "" {
 		spec.Identity = "aharness"

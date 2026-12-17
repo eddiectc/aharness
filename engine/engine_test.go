@@ -512,6 +512,16 @@ func TestOpenRequiresUserAgentAndFillsToolOptions(t *testing.T) {
 	}
 }
 
+func TestOpenRejectsNegativeMaxTaskBytes(t *testing.T) {
+	spec := baseSpec(t, ModeNew)
+	spec.ToolOptions.MaxTaskBytes = -1
+	_, err := Open(context.Background(), spec)
+	var configErr *ConfigError
+	if !errors.As(err, &configErr) || configErr.Field != "ToolOptions.MaxTaskBytes" {
+		t.Fatalf("Open with negative MaxTaskBytes: err = %v, want ConfigError for ToolOptions.MaxTaskBytes", err)
+	}
+}
+
 func TestIdentityDefaultsTrimsAndValidates(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -1080,5 +1090,95 @@ func TestBuildRunnerWiresChildObservation(t *testing.T) {
 	}
 	if len(observations) != 1 {
 		t.Fatalf("construction registrations = %d, want the per-run hook to win", len(observations))
+	}
+}
+
+// sizedDelegateModel calls delegate once with a task of a fixed byte size,
+// then answers.
+type sizedDelegateModel struct {
+	mu    sync.Mutex
+	calls int
+	task  string
+}
+
+func (m *sizedDelegateModel) Complete(context.Context, model.Request) (model.Response, error) {
+	m.mu.Lock()
+	m.calls++
+	call := m.calls
+	m.mu.Unlock()
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	if call > 1 {
+		return model.Response{Text: "parent done", FinishReason: model.FinishStop, Usage: usage}, nil
+	}
+	args, _ := json.Marshal(map[string]any{
+		"intent": "look",
+		"tasks":  []map[string]string{{"agent": "reader", "task": m.task}},
+	})
+	return model.Response{
+		ToolCalls: []model.ToolCall{{
+			ID:        "delegate-1",
+			Name:      "delegate",
+			Arguments: args,
+		}},
+		FinishReason: model.FinishToolCalls,
+		Usage:        usage,
+	}, nil
+}
+
+// TestBuildRunnerThreadsToolOptionsMaxTaskBytes pins the engine-direct seam:
+// a host that sets Spec.ToolOptions.MaxTaskBytes without a registry factory
+// gets the configured delegated-task cap in the registry BuildRunner builds.
+func TestBuildRunnerThreadsToolOptionsMaxTaskBytes(t *testing.T) {
+	const limit = 20 << 10
+	tests := []struct {
+		name         string
+		taskBytes    int
+		wantChildren int
+	}{
+		{name: "admits a task at the configured limit", taskBytes: limit, wantChildren: 1},
+		{name: "rejects a task over the configured limit", taskBytes: limit + 1, wantChildren: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := baseSpec(t, ModeNew)
+			spec.Limits = agent.Limits{MaxContextTokens: 100_000, MaxOutputTokens: 100_000, SafetyMargin: 1000, MaxInputTokens: 90_000, CompactionTarget: 90_000}
+			spec.Grant = []string{"delegate", "read_file"}
+			spec.Definitions = []agent.AgentDefinition{{
+				Name:        "reader",
+				Description: "Test-only reader.",
+				Prompt:      "Read the assigned input.\n",
+				Tools:       []string{"read_file"},
+			}}
+			spec.ToolOptions.MaxTaskBytes = limit
+			var mu sync.Mutex
+			children := 0
+			spec.NewChildCompleter = func(agent.AgentDefinition, agent.ModelResolution, string) model.Completer {
+				mu.Lock()
+				children++
+				mu.Unlock()
+				return engineModel{}
+			}
+			host, err := Open(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer func() { _ = host.Close() }()
+			run := RunSpec{NewCompleter: func(model.Dialect, string, string) model.Completer {
+				return &sizedDelegateModel{task: strings.Repeat("a", tc.taskBytes)}
+			}}
+			runner, err := host.BuildRunner(run, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("BuildRunner: %v", err)
+			}
+			if _, err := runner.Run(context.Background(), agent.RunOptions{Task: "delegate", TaskSet: true}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			mu.Lock()
+			got := children
+			mu.Unlock()
+			if got != tc.wantChildren {
+				t.Fatalf("children started = %d, want %d", got, tc.wantChildren)
+			}
+		})
 	}
 }
