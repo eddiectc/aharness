@@ -8,6 +8,14 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.13.0] - 2026-12-17
+
+This is a minor release before `v1.0.0`. It adds
+`DelegationConfig.MaxTaskBytes` / `tools.Options.MaxTaskBytes` under
+**Added**. Nothing is removed or renamed and nothing breaks. The session
+schema stays `2`, the toolset stays `toolset-v3`, the prompt template is
+unchanged, and `go.mod` is unchanged.
+
 ### Added
 
 - `DelegationConfig.MaxTaskBytes`, and `tools.Options.MaxTaskBytes` for
@@ -15,8 +23,9 @@ changes are called out under **Changed** and **Removed**.
   ([#86](https://github.com/eddiectc/aharness/issues/86)). Zero keeps 16 KiB
   exactly, so existing hosts and recorded sessions are unchanged; a negative
   value is a `ConfigError` at construction through the facade or engine. The
-  cap is host construction config, not recorded session state, and the `invalid_args` rejection names
-  the effective limit. The 16 KiB child-report cap is unchanged.
+  cap is host construction config, not recorded session state, and the
+  `invalid_args` rejection names the effective limit. The 16 KiB child-report
+  cap is unchanged.
 
 ## [v0.12.1] - 2026-12-15
 
