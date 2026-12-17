@@ -48,6 +48,11 @@ type DelegationConfig struct {
 	// MaxSubagents bounds fresh children per run. 0 selects the default of 8;
 	// -1 means unlimited.
 	MaxSubagents int
+	// MaxTaskBytes bounds one delegated task in bytes. 0 selects the default
+	// of 16 KiB; a positive value replaces it. A negative value is a
+	// ConfigError. It is host construction config, not recorded session
+	// state; supply it again on Resume and Fork.
+	MaxTaskBytes int
 	// ResolveModel resolves a definition's non-empty Model/ThinkingEffort. Nil
 	// uses the parent model and rejects definitions that name another model.
 	ResolveModel func(ctx context.Context, modelID, effort string) (*ModelConfig, error)
@@ -93,6 +98,9 @@ func newDelegationSetup(cfg *DelegationConfig, parent *ModelConfig, enabled map[
 	}
 	if cfg.MaxSubagents < -1 {
 		return nil, &ConfigError{Field: "Tools.Delegation.MaxSubagents", Detail: "must be -1 or greater"}
+	}
+	if cfg.MaxTaskBytes < 0 {
+		return nil, &ConfigError{Field: "Tools.Delegation.MaxTaskBytes", Detail: "must not be negative"}
 	}
 	if parent == nil || parent.Completer == nil {
 		return nil, ErrModelRequired

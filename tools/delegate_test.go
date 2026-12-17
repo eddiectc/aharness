@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -200,6 +201,50 @@ func TestDelegateRejectsBeforeRunning(t *testing.T) {
 			}
 			if !strings.Contains(res.Error, tc.want) {
 				t.Fatalf("error = %q, want it to mention %q", res.Error, tc.want)
+			}
+			if spawner.calls != 0 {
+				t.Fatalf("a rejected call ran %d task(s)", spawner.calls)
+			}
+		})
+	}
+}
+
+func TestDelegateTaskBytesLimit(t *testing.T) {
+	configured := maxSubagentTaskBytes + 4096
+	tests := []struct {
+		name       string
+		configured int
+		taskBytes  int
+		wantOK     bool
+		wantLimit  int
+	}{
+		{name: "default admits a task at 16 KiB", configured: 0, taskBytes: maxSubagentTaskBytes, wantOK: true},
+		{name: "default rejects a task over 16 KiB", configured: 0, taskBytes: maxSubagentTaskBytes + 1, wantOK: false, wantLimit: maxSubagentTaskBytes},
+		{name: "configured admits a task at the limit", configured: configured, taskBytes: configured, wantOK: true},
+		{name: "configured rejects a task over the limit", configured: configured, taskBytes: configured + 1, wantOK: false, wantLimit: configured},
+		{name: "configured below the default replaces the cap", configured: 8, taskBytes: 9, wantOK: false, wantLimit: 8},
+		{name: "negative behaves as the default for a direct registry", configured: -1, taskBytes: maxSubagentTaskBytes, wantOK: true},
+		{name: "negative rejects over the default for a direct registry", configured: -1, taskBytes: maxSubagentTaskBytes + 1, wantOK: false, wantLimit: maxSubagentTaskBytes},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spawner := defaultSpawner(delegatedReport("explore", SubagentCompleted))
+			registry := newDelegateRegistry(t, spawner)
+			registry.opts.MaxTaskBytes = tc.configured
+			raw := `{"intent":"x","tasks":[{"agent":"explore","task":"` + strings.Repeat("a", tc.taskBytes) + `"}]}`
+			res := executeRaw(t, registry, "delegate", raw)
+			if tc.wantOK {
+				if !res.OK || res.Code != CodeOK {
+					t.Fatalf("delegate = ok=%v code=%s error=%q, want ok at %d bytes with configured limit %d", res.OK, res.Code, res.Error, tc.taskBytes, tc.configured)
+				}
+				if spawner.calls != 1 {
+					t.Fatalf("spawner calls = %d, want 1", spawner.calls)
+				}
+				return
+			}
+			want := fmt.Sprintf("task is %d bytes; the limit is %d", tc.taskBytes, tc.wantLimit)
+			if res.OK || res.Code != CodeInvalidArgs || !strings.Contains(res.Error, want) {
+				t.Fatalf("delegate = ok=%v code=%s error=%q, want invalid_args containing %q", res.OK, res.Code, res.Error, want)
 			}
 			if spawner.calls != 0 {
 				t.Fatalf("a rejected call ran %d task(s)", spawner.calls)

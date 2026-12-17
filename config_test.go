@@ -140,6 +140,14 @@ func TestConfigValidation(t *testing.T) {
 			wantDetail: "must not be empty; supply the host's definition set",
 		},
 		{
+			name: "negative delegation task bytes",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{MaxTaskBytes: -1, Agents: []aharness.AgentDefinition{{
+					Name: "a", Description: "d", Prompt: "p", Tools: []aharness.ToolName{aharness.ToolReadFile},
+				}}}}},
+			wantDetail: "must not be negative",
+		},
+		{
 			name: "delegation delegate",
 			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
 				Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{Agents: []aharness.AgentDefinition{{
