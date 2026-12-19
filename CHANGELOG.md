@@ -8,6 +8,24 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.15.0] - 2026-12-19
+
+This is a minor release before `v1.0.0` that adds one builtin tool,
+`generate_model`, so an agent can generate a static 3D asset with a
+host-configured provider and save it as a validated GLB 2.0 file in the
+workspace. It is additive at the session schema level: the envelope stays
+`v=2`. The toolset version is now `toolset-v5`; hosts without model
+configuration keep the same prompt text and grant names as `toolset-v4`.
+`go.mod` is unchanged.
+
+The real 3D-provider smoke is pending: no endpoint or key was available
+when this landed. It covers a `generate_model` call against a hosted or
+gateway provider implementing the documented `/3d/generations` wire shape
+and the returned GLB opening in workspace tooling. The fake-provider tests
+cover the request shapes, response validation, GLB structural validation,
+caps, and failures, and a saved fixture GLB loaded in Godot 4.8 headless;
+Blender loading was not verified.
+
 ### Added
 
 - Builtin `generate_model` tool (`intent`, optional `prompt`, `path`,
@@ -36,10 +54,7 @@ changes are called out under **Changed** and **Removed**.
   sees the same prompt text and grant names as before; only the recorded
   toolset version advances. Resuming or forking a session that recorded
   `generate_model` requires `Tools.ModelGeneration`, or an explicit `Tools`
-  value on Fork, and otherwise returns `ErrToolMismatch`. The real 3D-provider
-  smoke is pending: no endpoint or key was available when this landed; the
-  fake-provider tests cover the request shapes, response validation, caps, and
-  failures, and a saved fixture GLB was checked with Godot 4.8 headless.
+  value on Fork, and otherwise returns `ErrToolMismatch`.
 
 ## [v0.14.0] - 2026-12-19
 
