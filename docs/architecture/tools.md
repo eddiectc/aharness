@@ -52,6 +52,12 @@ Concrete consequences:
   vendor is hardcoded; the wire protocol is the OpenAI-compatible images API.
   Without that configuration the tool stays out of the default grant and the
   host sees no prompt or tool-grant change.
+- 3D model generation is the same mechanism for static GLB output: the SDK owns
+  workspace containment and GLB validation, while the host supplies endpoint,
+  model, and optional key through `ToolsConfig.ModelGeneration`. No vendor is
+  hardcoded; the wire protocol is the documented JSON or multipart
+  `/3d/generations` request. Without that configuration the tool stays out of
+  the default grant and the host sees no prompt or tool-grant change.
 - A new builtin is justified only when the SDK's own contract changes with it,
   for example a result channel that the projection, model capability handling,
   and recording must understand.
@@ -84,9 +90,9 @@ All tools share these rules:
   command exits are model-visible results, not loop exceptions. Every result
   carries a stable `code`: `ok` on success, and `invalid_args`, `unknown_tool`,
   `not_found`, `ambiguous`, `outside_workspace`, `git_protected`, `binary_file`,
-  `too_large`, `timeout`, `canceled`, `panic`, `spawn_failed`, `unavailable`,
-  `http_error`, `fetch_failed`, `subagent_limit`, `permission_denied`,
-  `tool_error`, or `internal` on failure. A
+  `too_large`, `invalid_model`, `timeout`, `canceled`, `panic`, `spawn_failed`,
+  `unavailable`, `http_error`, `fetch_failed`, `subagent_limit`,
+  `permission_denied`, `tool_error`, or `internal` on failure. A
   `subagent_limit` result means at least one delegated child stopped at its own
   budget, so its report is partial; the per-task `status` says which
   (`max_turns`, `token_limit`, or `time_limit`). A child that stops `stuck` -
@@ -141,6 +147,7 @@ func (w *Workspace) rel(p string) (string, error) {
 | `read_file` | `intent`, `path`, `offset` (1-based, default 1), `limit` (default 2000, max 4000) | Returns one contiguous numbered line window plus a `lines X–Y of Z` header describing the lines actually delivered; line counting splits on `\n` (a trailing newline adds no line, an empty file has zero lines), and bytes are preserved. When `B < Z`, the result ends with `continue with offset=B+1`. A byte-capped page keeps whole lines and sets `truncated`; a single line that cannot fit is delivered as a rune-safe prefix with `[line N truncated at X bytes]` and no misleading continuation. Result cap 60 KiB, chosen so the rendered result and marker stay under the 64 KiB tool-result field cap. Rejects binary/non-UTF-8 files and files over 2 MiB. A miss is `not_found`, names the path as the caller sent it so a relative path stays relative instead of becoming the resolved absolute host path, and adds a bounded sorted list of workspace-relative entries from the nearest existing ancestor directory, skipping `.git` and stating when the list was cut. |
 | `read_image` | `intent`, `path` | Reads one workspace image and returns it to the model as an image part plus a one-line caption. The media type comes from the bytes, never the extension: PNG, JPEG, and GIF (first frame) are accepted; everything else is `invalid_image`, and a text type adds a `read_file` hint. A source within 2048 px on its longest edge, 2,000,000 pixels, and 512 KiB is forwarded byte for byte only when a full decoder accepts it: a header decode alone accepts truncated data and scanlines that disagree with the declared color type, and forwarding those would record bytes the provider rejects on this and every later turn, so an undecodable source is `invalid_image` at any size within the source caps; otherwise it is downscaled with a box filter, composited over white when it has alpha, and re-encoded as JPEG through a 85/75/65/55 quality ladder with 0.75 size steps down to a 256 px floor. Source caps are 2 MiB and 16,000,000 pixels, checked from the header before a full decode, so a decompression bomb is `too_large` rather than an allocation. Output is deterministic: the same source produces the same bytes and the same SHA-256, which is recorded in `details` beside the source and delivered dimensions and the transform (`passthrough`, `recompressed`, or `downscaled`). Image contents are untrusted data. Returns `unavailable` without reading the file when the resolved model is known to reject image input. |
 | `generate_image` | `intent`, `prompt`, `path`, `references` (optional, max 4 workspace paths), `size` (optional), `count` (default 1, max 4) | Generates images with the configured OpenAI-compatible provider and saves them in the workspace. Without references it posts JSON to `<endpoint>/images/generations`; with references it posts multipart form data to `<endpoint>/images/edits` (field `image`, or `image[]` for several). The request asks for `response_format: "b64_json"` and requires `data[].b64_json`; a URL-only result is `fetch_failed`. It sends the host `User-Agent` and, when configured, `Authorization: Bearer <key>`; it never follows redirects and never retries. `path` is the output file (parent must exist); `count > 1` writes `name-2.ext`, `name-3.ext`, and so on beside it. Every output path is normalized and checked before the provider call: outside-workspace, `.git`, symlink components, non-regular targets, and missing parents fail without a request. A returned PNG or JPEG within the 2 MiB `read_image` source cap is saved byte for byte; any other accepted source (including GIF) is normalized to the `read_image` delivered caps, so `read_image` can open it in the same session. Output names the saved workspace-relative path(s), dimensions, and transform; `details` records requested/returned counts and per-image path, source and delivered dimensions/bytes/SHA-256/transform. Unconfigured or invalid configuration is `unavailable`; a provider non-2xx is `http_error` (`timeout` for 408/504) with a sanitized, capped, key-redacted detail; transport or decode failure is `fetch_failed`; an oversized response is `too_large`; an invalid image is `invalid_image`. Image contents are untrusted data. |
+| `generate_model` | `intent`, `prompt` (optional; required unless `references`), `path` (must end `.glb`), `references` (optional, max 4 workspace paths) | Generates one static 3D model as a GLB file with the configured provider and saves it in the workspace. Without references it posts JSON to `<endpoint>/3d/generations`; with references it posts multipart form data to the same path (field `image`, or `image[]` for several). The request carries `model`, `prompt` when non-empty, and `response_format: "b64_glb"`; the response must carry `data[0].b64_glb`, and a URL-only result is `fetch_failed`. It sends the host `User-Agent` and, when configured, `Authorization: Bearer <key>`; it never follows redirects and never retries. `path` is the output file ending in `.glb` (parent must exist) and is normalized and checked before the provider call: outside-workspace, `.git`, symlink components, non-regular targets, and missing parents fail without a request. The decoded model is validated as a self-contained glTF 2.0 binary container (header, 4-byte aligned chunks, first JSON chunk with `asset.version` 2.0, optional BIN chunk matching the GLB-stored buffer, and no external buffer or image URIs) and saved byte for byte; an invalid model is `invalid_model`. Output names the saved workspace-relative path and states the static, unrigged scope; `details` records path, bytes, and SHA-256. Unconfigured or invalid configuration is `unavailable`; a provider non-2xx is `http_error` (`timeout` for 408/504) with a sanitized, capped, key-redacted detail; transport or decode failure is `fetch_failed`; an oversized response is `too_large`. Model contents are untrusted data. The result is a static, unrigged mesh with baked colour, not a rigged or animated character. |
 | `edit_file` | `intent`, `path`, `old_string`, `new_string`, `replace_all` (default false) | Requires a unique exact byte match unless `replace_all`; zero or multiple matches are actionable errors; `old_string == new_string` is an error. Rejects a symlink anywhere in the path. Writes atomically via an `O_EXCL` temp file in the same directory plus rename; preserves mode with fchmod; preserves bytes, including CRLF. Creates a file only when it does not exist and `old_string` is empty, using mode 0644 and requiring the parent directory to exist; an existing file with an empty `old_string` is an error. Rejects an edit whose resulting file would exceed 2 MiB. Returns a short diff summary. |
 | `todo` | `intent`, `items` (optional array; each item is `content` plus `status` = `pending`, `in_progress`, or `completed`) | Maintains one in-memory checklist for multi-step work, seeded at run start from the last successful `todo` result in the session log (a delegated child seeds from its own log the same way, so a resumed child continues the list its earlier run wrote; the spawner also adds `todo` to a fresh child's non-empty grant whenever the parent's authority includes it - a resumed child keeps its recorded grant - and a fresh prompt-v2/v3 child prompt then carries this guidance). A present `items` replaces the whole list, an empty list clears it, and an omitted `items` reads it; the full list is returned after every call and the same items are recorded in `details` so a later run can restore them without parsing the rendered text. A host may render the current list in a persistent capped widget, updated from those details and restored on resume, fork, and session switch. At most 50 items, at most 500 bytes per normalized item, and at most one `in_progress` item; violations are `invalid_args`. Content is sanitized to valid UTF-8 with controls replaced and whitespace collapsed to one line. Rendering is `[ ]`, `[~]`, and `[x]` with per-status counts. The list is harness state, not a workspace file; it is not a durable event of its own and does not survive a log without the recorded `details`. |
 | `delegate` | `intent`, `tasks` (1–4 items; each is `agent`, a self-contained `task`, and an optional child `session`) | Runs each task in its own child session under `<state>/sessions`, recording `parent_session`, `parent_seq`, and `parent_call_id`. A child is a normal run: fresh store, own `run_start`/`run_end`, exactly one `final`, recorded prompt, recorded tool grant, resolved model/effort, inherited workspace. A call whose every task's effective grant is read-only (`read_file`, `read_image`, `search`, `web_search`, `web_fetch`) plus `todo`, or a custom tool declared `ConcurrencySafe` runs its tasks concurrently under a cap of four; any other call keeps array order and runs sequentially, and `details` records `execution` (`concurrent` or `sequential`) plus an `execution_reason` when sequential. The consolidated result has one `[task N agent=… status=… session=…]` section per task in array order and a `details` table with agent, intent, model, effort, turns, context tokens, usage, cost, and report size. `OK` is true when at least one task produced a report. Precedence: `invalid_args`/`not_found` before any task runs (unknown agent, bad or duplicate `session`, over-cap `task`), else `canceled`, else `subagent_limit`, else the failure code when every task failed, else `ok`. A child cannot call `delegate`: the tool is absent from its schemas and its registry grant rejects the call with `unknown_tool`. Depth is one. A delegated task is capped at 16 KiB unless the host sets a positive `MaxTaskBytes` (`DelegationConfig` / `tools.Options`). The report is sanitized, marked once when it matches an instruction-shaped pattern, and capped at 16 KiB; `details` is capped at 4 KiB. |
@@ -154,11 +161,12 @@ func (w *Workspace) rel(p string) (string, error) {
 measure before adding it.
 
 Tool descriptions are versioned prompt material. New sessions record
-`toolset-v4`. The sets are frozen per version: `toolset-v0` (four tools),
+`toolset-v5`. The sets are frozen per version: `toolset-v0` (four tools),
 `toolset-v1` (`web_search`, `web_fetch`, `todo`, and the shared `intent`
 argument added under the earlier no-backward-compatibility decision),
-`toolset-v2` (v1 plus `delegate`), `toolset-v3` (v2 plus `read_image`), and
-`toolset-v4` (v3 plus `generate_image`).
+`toolset-v2` (v1 plus `delegate`), `toolset-v3` (v2 plus `read_image`),
+`toolset-v4` (v3 plus `generate_image`), and `toolset-v5` (v4 plus
+`generate_model`).
 Each bump pays for exactly one new tool; per-role tool grants are recorded
 session data (`session_start.tools`) rather than new versions, so a child
 narrows its recorded set without creating a version per role. A session that
@@ -174,14 +182,15 @@ concurrent fan-out is execution behavior, not new prompt material, so the
 per-call `details.execution` records what ran.
 The `web_search` description carries the untrusted-snippet warning,
 `web_fetch` labels fetched content as untrusted data, and `generate_image`
-does the same. A session's grant includes `generate_image` only when the host
-configured `ToolsConfig.ImageGeneration` (or a component host granted it
-explicitly); the toolset version still advances for every new session, so a
-host without image configuration keeps the same prompt text and grant names as
-v3. A facade `Resume` or a `Fork` with nil `Tools` rejects a recorded grant
-that includes `generate_image` with `ErrToolMismatch` unless
-`Tools.ImageGeneration` is supplied; a `Fork` with an explicit `Tools` value
-can remove the tool.
+and `generate_model` do the same. A session's grant includes `generate_image`
+only when the host configured `ToolsConfig.ImageGeneration`, and
+`generate_model` only when it configured `ToolsConfig.ModelGeneration` (or a
+component host granted it explicitly); the toolset version still advances for
+every new session, so a host without either configuration keeps the same
+prompt text and grant names as the previous version. A facade `Resume` or a
+`Fork` with nil `Tools` rejects a recorded grant that includes `generate_image`
+or `generate_model` with `ErrToolMismatch` unless the matching configuration is
+supplied; a `Fork` with an explicit `Tools` value can remove the tool.
 
 `edit_file` writes atomically: create a temp file in the same directory with
 `O_CREATE|O_EXCL` and a random name, write, call `f.Chmod(existingMode)` through

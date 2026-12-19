@@ -12,9 +12,9 @@ import (
 	"github.com/eddiectc/aharness/model"
 )
 
-// Version is the current toolset/prompt version. toolset-v4 adds generate_image
-// to the frozen v3 set; v0, v1, v2, and v3 stay replayable.
-const Version = "toolset-v4"
+// Version is the current toolset/prompt version. toolset-v5 adds generate_model
+// to the frozen v4 set; v0, v1, v2, v3, and v4 stay replayable.
+const Version = "toolset-v5"
 
 // Code is a stable, model-visible tool result code.
 type Code string
@@ -33,6 +33,9 @@ const (
 	// whose header is corrupt. It is distinct from binary_file so the model can
 	// tell "read_file rejects non-UTF-8" from "this is not a usable image".
 	CodeInvalidImage Code = "invalid_image"
+	// CodeInvalidModel reports provider bytes that are not a valid self-contained
+	// GLB 2.0 model.
+	CodeInvalidModel Code = "invalid_model"
 	CodeTimeout      Code = "timeout"
 	CodeCanceled     Code = "canceled"
 	CodePanic        Code = "panic"
@@ -132,9 +135,9 @@ var (
 // spilling. SearXNGURL is the validated base URL for web_search; an empty value
 // keeps the tool registered but returns an actionable unavailable result.
 // UserAgent identifies the host on outbound web and provider requests, for
-// example "acode/1.2.0". It is required for web_search, web_fetch, and
-// generate_image; a missing value makes those tools return an unavailable
-// result.
+// example "acode/1.2.0". It is required for web_search, web_fetch,
+// generate_image, and generate_model; a missing value makes those tools return
+// an unavailable result.
 //
 // WebTimeout bounds one web_fetch request, covering connect, redirects, and
 // body reads; zero selects WebTimeoutDefault. WebFetchProvider selects the
@@ -173,6 +176,16 @@ var (
 // covering connect, headers, and body reads; zero selects
 // ImageTimeoutDefault and a larger value is clamped to ImageTimeoutMax.
 //
+// ModelGenerationURL, ModelGenerationKey, ModelGenerationModel, and
+// ModelGenerationTimeout configure the generate_model provider. The endpoint
+// and model are required together; an all-empty set leaves the tool
+// unconfigured and it returns unavailable, while an incomplete or invalid set
+// fails closed the same way. ModelGenerationKey is the optional bearer token,
+// kept in memory and never logged. ModelGenerationTimeout bounds one provider
+// request, covering connect, headers, and body reads; zero selects
+// ModelGenerationTimeoutDefault and a larger value is clamped to
+// ModelGenerationTimeoutMax.
+//
 // Spawning runs delegated `delegate` tasks. A nil value keeps the tool
 // registered and returns an actionable unavailable result.
 type Options struct {
@@ -194,6 +207,10 @@ type Options struct {
 	ImageGenerationKey     string
 	ImageGenerationModel   string
 	ImageGenerationTimeout time.Duration
+	ModelGenerationURL     string
+	ModelGenerationKey     string
+	ModelGenerationModel   string
+	ModelGenerationTimeout time.Duration
 	Spawning               Spawning
 	// MaxTaskBytes bounds one delegated task in bytes. 0 selects the default
 	// of 16 KiB (maxSubagentTaskBytes); a positive value replaces it. A

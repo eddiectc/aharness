@@ -48,6 +48,11 @@ func TestSchemasMatchArgumentStructs(t *testing.T) {
 			sample: `{"intent":"make a logo","prompt":"a red square logo","path":"art/logo.png","references":["art/ref.png"],"size":"1024x1024","count":2}`,
 		},
 		{
+			name:   "generate_model",
+			args:   generateModelArgs{},
+			sample: `{"intent":"make a crate","prompt":"a wooden crate","path":"art/crate.glb","references":["art/ref.png"]}`,
+		},
+		{
 			name:   "edit_file",
 			args:   editFileArgs{},
 			sample: `{"intent":"edit a","path":"a.txt","old_string":"a","new_string":"b","replace_all":true}`,
@@ -136,6 +141,7 @@ func TestSchemaRequiredFields(t *testing.T) {
 		"delegate":       {"intent", "tasks"},
 		"read_image":     {"intent", "path"},
 		"generate_image": {"intent", "prompt", "path"},
+		"generate_model": {"intent", "path"},
 	}
 	for _, s := range Schemas() {
 		var doc schemaDoc
@@ -210,6 +216,9 @@ func TestNamesMatchesSchemas(t *testing.T) {
 	if !slices.Contains(names, NameGenerateImage) {
 		t.Errorf("Names() omits %q: %v", NameGenerateImage, names)
 	}
+	if !slices.Contains(names, NameGenerateModel) {
+		t.Errorf("Names() omits %q: %v", NameGenerateModel, names)
+	}
 	// Names is the name form of Schemas, not of a frozen set.
 	if got, want := names, NamesWithout(); !slices.Equal(got, want) {
 		t.Errorf("Names() = %v, NamesWithout() = %v", got, want)
@@ -259,10 +268,10 @@ func TestNamesForVersionAndExclusions(t *testing.T) {
 }
 
 func TestSchemasForToolsetVersions(t *testing.T) {
-	if Version != "toolset-v4" {
-		t.Fatalf("Version = %q, want toolset-v4", Version)
+	if Version != "toolset-v5" {
+		t.Fatalf("Version = %q, want toolset-v5", Version)
 	}
-	if !SupportsVersion("toolset-v0") || !SupportsVersion("toolset-v1") || !SupportsVersion("toolset-v2") || !SupportsVersion("toolset-v3") {
+	if !SupportsVersion("toolset-v0") || !SupportsVersion("toolset-v1") || !SupportsVersion("toolset-v2") || !SupportsVersion("toolset-v3") || !SupportsVersion("toolset-v4") {
 		t.Errorf("SupportsVersion rejects a replayable version")
 	}
 	if SupportsVersion("toolset-v9") || SupportsVersion("") {
@@ -288,11 +297,15 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemasFor(toolset-v3): %v", err)
 	}
-	v4, err := SchemasFor(Version)
+	v4, err := SchemasFor("toolset-v4")
+	if err != nil {
+		t.Fatalf("SchemasFor(toolset-v4): %v", err)
+	}
+	v5, err := SchemasFor(Version)
 	if err != nil {
 		t.Fatalf("SchemasFor(%s): %v", Version, err)
 	}
-	if got := Schemas(); !reflect.DeepEqual(got, v4) {
+	if got := Schemas(); !reflect.DeepEqual(got, v5) {
 		t.Errorf("Schemas() does not return the current set")
 	}
 	if got, want := names(v2), names(v1)+",delegate"; got != want {
@@ -304,11 +317,17 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	if got, want := names(v4), names(v3)+",generate_image"; got != want {
 		t.Errorf("toolset-v4 names = %q, want %q", got, want)
 	}
+	if got, want := names(v5), names(v4)+",generate_model"; got != want {
+		t.Errorf("toolset-v5 names = %q, want %q", got, want)
+	}
 	if _, ok := schemaByName(v2, "read_image"); ok {
 		t.Errorf("toolset-v2 declares read_image; the frozen set must not grow")
 	}
 	if _, ok := schemaByName(v3, "generate_image"); ok {
 		t.Errorf("toolset-v3 declares generate_image; the frozen set must not grow")
+	}
+	if _, ok := schemaByName(v4, "generate_model"); ok {
+		t.Errorf("toolset-v4 declares generate_model; the frozen set must not grow")
 	}
 	v4Generate := findSchema(t, v4, NameGenerateImage)
 	for _, want := range []string{"read_image", "untrusted data"} {
@@ -319,6 +338,17 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	for _, want := range []string{`"maxItems": 4`, `"maximum": 4`, `"required": ["intent", "prompt", "path"]`} {
 		if !strings.Contains(string(v4Generate.Parameters), want) {
 			t.Errorf("toolset-v4 generate_image parameters missing %s", want)
+		}
+	}
+	v5Model := findSchema(t, v5, NameGenerateModel)
+	for _, want := range []string{"static", "GLB", "unrigged", "untrusted data"} {
+		if !strings.Contains(v5Model.Description, want) {
+			t.Errorf("toolset-v5 generate_model description missing %q: %q", want, v5Model.Description)
+		}
+	}
+	for _, want := range []string{`"maxItems": 4`, `"maxLength": 8192`, `"required": ["intent", "path"]`} {
+		if !strings.Contains(string(v5Model.Parameters), want) {
+			t.Errorf("toolset-v5 generate_model parameters missing %s", want)
 		}
 	}
 	if got, want := names(v0), "read_file,edit_file,search,run_command"; got != want {

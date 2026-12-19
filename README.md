@@ -150,14 +150,17 @@ surface, field-level rules, and compatibility rules are in
 ### Tools and policy
 
 The SDK ships a validated builtin tool registry with `os.Root` workspace
-containment, plus `delegate` when delegation is configured and `generate_image`
+containment, plus `delegate` when delegation is configured, `generate_image`
 when `ToolsConfig.ImageGeneration` supplies an OpenAI-compatible endpoint,
-model, and optional key. Without that configuration `generate_image` stays out
-of the session grant and the prompt and grant names are unchanged.
-`generate_image` saves images in the workspace for `read_image`, and the
-provider is never defaulted. A session that recorded it needs
-`Tools.ImageGeneration` when resumed, or an explicit `Tools` on Fork. The
-tools, their parameters, and their behavior are enumerated in
+model, and optional key, and `generate_model` when `ToolsConfig.ModelGeneration`
+supplies a 3D provider. Without that configuration each generation tool stays
+out of the session grant and the prompt and grant names are unchanged.
+`generate_image` saves images in the workspace for `read_image`, and
+`generate_model` writes a validated static, unrigged GLB mesh (not a rigged or
+animated character) for workspace tooling to inspect. Providers are never
+defaulted. A session that recorded either tool needs its configuration when
+resumed, or an explicit `Tools` on Fork. The tools, their parameters, and their
+behavior are enumerated in
 [architecture §5](docs/architecture/tools.md#5-tools); the caps and timeouts
 are in [limits.md](docs/limits.md).
 

@@ -28,6 +28,7 @@ const (
 	ToolTodo          ToolName = "todo"
 	ToolDelegate      ToolName = "delegate"
 	ToolGenerateImage ToolName = "generate_image"
+	ToolGenerateModel ToolName = "generate_model"
 )
 
 // Tool is one caller tool. Name, Description, InputSchema, and Run are
@@ -70,7 +71,7 @@ func ErrorResult(code, message string) ToolResult {
 }
 
 // ToolsConfig selects built-in tools, registers caller tools, and configures
-// the web, image generation, and delegation tools.
+// the web, image generation, 3D model generation, and delegation tools.
 type ToolsConfig struct {
 	// Disable omits built-in tools by name. Unknown, duplicate, or delegate
 	// names are a ConfigError.
@@ -95,6 +96,10 @@ type ToolsConfig struct {
 	// generate_image from the session grant, so a host without image
 	// configuration sees no tool-grant or prompt change.
 	ImageGeneration *ImageGenerationConfig
+	// ModelGeneration configures the generate_model provider. Nil omits
+	// generate_model from the session grant, so a host without 3D model
+	// configuration sees no tool-grant or prompt change.
+	ModelGeneration *ModelGenerationConfig
 	// Delegation enables the delegate tool. Nil disables it.
 	Delegation *DelegationConfig
 }
@@ -116,6 +121,25 @@ type ImageGenerationConfig struct {
 	Model string
 	// Timeout bounds one provider request. Zero selects the default (120s);
 	// larger values are clamped to 600s; a negative value is a ConfigError.
+	Timeout time.Duration
+}
+
+// ModelGenerationConfig configures the 3D model provider used by generate_model.
+// Endpoint and Model are required when the configuration is non-nil; Key is
+// optional and sent as a Bearer token when set. The endpoint receives the
+// prompt at <Endpoint>/3d/generations and must return a base64 GLB 2.0 model.
+type ModelGenerationConfig struct {
+	// Endpoint is the provider base URL, for example
+	// "https://gateway.example/v1". A trailing slash is removed; userinfo,
+	// query, and fragment are rejected.
+	Endpoint string
+	// Key is the optional bearer token. Empty omits Authorization; it is never
+	// recorded or logged.
+	Key string
+	// Model is the provider 3D model identifier.
+	Model string
+	// Timeout bounds one provider request. Zero selects the default (300s);
+	// larger values are clamped to 900s; a negative value is a ConfigError.
 	Timeout time.Duration
 }
 
@@ -163,13 +187,14 @@ type ToolRequest struct {
 	Session string
 	Agent   string
 	// Path is the absolute, lexically cleaned target of a built-in file tool:
-	// read_file, read_image, edit_file, search, or generate_image. It is
-	// resolved against the workspace and search defaults to the workspace root
-	// when its path is omitted; generate_image reports its output path. Path is
-	// empty for every other tool and when the arguments do not carry a usable
-	// path. It is not symlink-resolved, and run_command has no Path because its
-	// writes are not constrained by its cwd. The tools still perform their own
-	// containment and symlink checks; Path is policy input, not validation.
+	// read_file, read_image, edit_file, search, generate_image, or
+	// generate_model. It is resolved against the workspace and search defaults
+	// to the workspace root when its path is omitted; generate_image and
+	// generate_model report their output path. Path is empty for every other
+	// tool and when the arguments do not carry a usable path. It is not
+	// symlink-resolved, and run_command has no Path because its writes are not
+	// constrained by its cwd. The tools still perform their own containment and
+	// symlink checks; Path is policy input, not validation.
 	Path string
 }
 
@@ -192,10 +217,12 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 		return nil, publicError(err)
 	}
 	// selected preserves declaration order. delegate is included only when
-	// delegation is configured; generate_image only when an image provider is.
+	// delegation is configured; generate_image only when an image provider is
+	// configured; generate_model only when a 3D model provider is.
 	selected := make([]string, 0, len(builtinSchemas))
 	known := make(map[ToolName]bool, len(builtinSchemas))
 	imageGeneration := cfg != nil && cfg.ImageGeneration != nil
+	modelGeneration := cfg != nil && cfg.ModelGeneration != nil
 	for _, schema := range builtinSchemas {
 		name := ToolName(schema.Name)
 		known[name] = true
@@ -203,6 +230,9 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 			continue
 		}
 		if name == ToolGenerateImage && !imageGeneration {
+			continue
+		}
+		if name == ToolGenerateModel && !modelGeneration {
 			continue
 		}
 		selected = append(selected, schema.Name)
@@ -327,6 +357,23 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 		setup.options.ImageGenerationKey = ig.Key
 		setup.options.ImageGenerationModel = ig.Model
 		setup.options.ImageGenerationTimeout = ig.Timeout
+	}
+	if cfg != nil && cfg.ModelGeneration != nil {
+		mg := cfg.ModelGeneration
+		endpoint, err := tools.ParseModelGenerationEndpoint(mg.Endpoint)
+		if err != nil {
+			return nil, &ConfigError{Field: "Tools.ModelGeneration.Endpoint", Value: mg.Endpoint, Detail: err.Error()}
+		}
+		if err := tools.ValidateModelGenerationConfig(endpoint, mg.Key, mg.Model); err != nil {
+			return nil, &ConfigError{Field: "Tools.ModelGeneration", Detail: err.Error()}
+		}
+		if mg.Timeout < 0 {
+			return nil, &ConfigError{Field: "Tools.ModelGeneration.Timeout", Detail: "must not be negative"}
+		}
+		setup.options.ModelGenerationURL = endpoint
+		setup.options.ModelGenerationKey = mg.Key
+		setup.options.ModelGenerationModel = mg.Model
+		setup.options.ModelGenerationTimeout = mg.Timeout
 	}
 	if cfg != nil && cfg.Delegation != nil {
 		setup.options.MaxTaskBytes = cfg.Delegation.MaxTaskBytes

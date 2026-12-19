@@ -290,6 +290,10 @@ func openAgent(ctx context.Context, cfg Config, mode engine.Mode, sessionID stri
 		_ = host.Close()
 		return nil, fmt.Errorf("%w: session grants generate_image, which needs Tools.ImageGeneration; supply it or Fork with an explicit Tools value", ErrToolMismatch)
 	}
+	if mode != engine.ModeNew && grantHasTool(host.Spec().Grant, host.Spec().ToolsetVersion, string(ToolGenerateModel)) && !modelGenerationConfigured(cfg.Tools) {
+		_ = host.Close()
+		return nil, fmt.Errorf("%w: session grants generate_model, which needs Tools.ModelGeneration; supply it or Fork with an explicit Tools value", ErrToolMismatch)
+	}
 	effective := modelCfg
 	if effective.Spec.ID == "" {
 		resolved := host.Spec()
@@ -319,6 +323,10 @@ func delegationConfigured(cfg *ToolsConfig) bool {
 
 func imageGenerationConfigured(cfg *ToolsConfig) bool {
 	return cfg != nil && cfg.ImageGeneration != nil
+}
+
+func modelGenerationConfigured(cfg *ToolsConfig) bool {
+	return cfg != nil && cfg.ModelGeneration != nil
 }
 
 func toolsetHasDelegate(version string) bool {

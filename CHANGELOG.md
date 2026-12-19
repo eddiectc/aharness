@@ -8,6 +8,39 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Builtin `generate_model` tool (`intent`, optional `prompt`, `path`,
+  optional `references`), so an agent can generate a static 3D asset with a
+  host-configured provider and save it as a validated GLB 2.0 file in the
+  workspace ([#90](https://github.com/eddiectc/aharness/issues/90)). A
+  prompt-only call posts JSON to `<endpoint>/3d/generations`; a call with
+  reference images posts multipart to the same path. The provider returns
+  base64 GLB; the container is validated and saved byte for byte, and every
+  output path is contained and checked before the provider call. The result
+  states the scope: a static, unrigged mesh with baked colour, not a rigged or
+  animated character.
+- `ToolsConfig.ModelGeneration` (`ModelGenerationConfig`: `Endpoint`, `Key`,
+  `Model`, `Timeout`) and `aharness.ToolGenerateModel`. Nil omits
+  `generate_model` from the session grant; a configured provider adds it. The
+  component equivalents are `tools.Options.ModelGenerationURL/Key/Model/Timeout`,
+  `tools.ParseModelGenerationEndpoint`, `tools.ValidateModelGenerationConfig`,
+  and the `invalid_model` result code.
+- `ToolRequest.Path` is also populated for `generate_model` with its output
+  path.
+
+### Changed
+
+- The toolset version is now `toolset-v5`; `toolset-v4` is frozen for replay
+  and cannot be granted `generate_model`. A host without model configuration
+  sees the same prompt text and grant names as before; only the recorded
+  toolset version advances. Resuming or forking a session that recorded
+  `generate_model` requires `Tools.ModelGeneration`, or an explicit `Tools`
+  value on Fork, and otherwise returns `ErrToolMismatch`. The real 3D-provider
+  smoke is pending: no endpoint or key was available when this landed; the
+  fake-provider tests cover the request shapes, response validation, caps, and
+  failures, and a saved fixture GLB was checked with Godot 4.8 headless.
+
 ## [v0.14.0] - 2026-12-19
 
 This is a minor release before `v1.0.0` that adds one builtin tool,

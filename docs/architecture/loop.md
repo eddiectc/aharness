@@ -161,7 +161,7 @@ gets no catalog and no delegation guidance because it cannot delegate; a
 prompt-v2 or prompt-v3 child whose grant includes `todo` also gets the todo
 guidance, while v0 and v1 children keep their frozen rules. The recorded text is
 authoritative for projection, so editing an agent file never rewrites an
-existing session's prompt. New sessions record `prompt-v3` and `toolset-v4`.
+existing session's prompt. New sessions record `prompt-v3` and `toolset-v5`.
 
 The parent identity line is parameterized. `Identity` names the host product:
 the parent line reads `You are acode, a coding harness working in the workspace

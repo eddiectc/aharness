@@ -26,10 +26,12 @@ callers should use. The shipped surface, by area:
   wrappers over `model`; a caller implementation is wrapped for the
   loop. API keys are held in memory and never recorded.
 - Tools: `Tool`, `ToolResult`, `ToolName`, `ToolsConfig`, `WebSearchConfig`,
-  `WebFetchConfig`, `ImageGenerationConfig`, `ToolRequest`, and `Deny`. The
+  `WebFetchConfig`, `ImageGenerationConfig`, `ModelGenerationConfig`,
+  `ToolRequest`, and `Deny`. The
   facade normalizes an explicit grant (enabled built-ins plus custom names,
-  minus disabled, including `delegate` only with delegation and
-  `generate_image` only with `ImageGeneration`), registers custom tools in a
+  minus disabled, including `delegate` only with delegation,
+  `generate_image` only with `ImageGeneration`, and `generate_model` only with
+  `ModelGeneration`), registers custom tools in a
   per-run registry, and records their schemas and `ConcurrencySafe`
   declarations.
 - Delegation: `AgentDefinition`, `DelegationConfig`. The definition set is
@@ -78,9 +80,9 @@ comment on a field narrows these rules but never widens them.
 | Models | `Model`: `Complete`; `StreamingModel`: `Complete`, `CompleteStream`; `StreamHandler`: `Text`, `Reasoning`; `Request`: `Model`, `Messages`, `Tools`, `MaxOutputTokens`, `ThinkingEffort`; `Response`: `Text`, `ToolCalls`, `FinishReason`, `Usage`, `Reasoning`, `Streamed`; `Message`: `Role`, `Content`, `ToolCalls`, `ToolCallID`, `Name`, `Images`; `ImagePart`: `MediaType`, `Data`, `Width`, `Height`; `ToolCall`: `ID`, `Name`, `Arguments`, `Intent`, `Session`, `Agent` |
 | Model identity | `ModelSpec`: `ID`, `Provider`, `Dialect`, `BaseURL`, `ContextWindow`, `MaxOutputTokens`, `InputLimit`, `ThinkingEfforts`, `Pricing`, `ImageInput`; `ModelConfig`: `Spec`, `Completer`, `NewCompleter`; `Pricing`: `Available`, `Currency`, `Unit`, `InputMicroUSD`, `OutputMicroUSD`, `CacheReadMicroUSD`, `CacheWriteMicroUSD`, `Source`, `FetchedAt`; `Usage`: `InputTokens`, `OutputTokens`, `CachedInputTokens`, `CacheWriteInputTokens`, `ReasoningOutputTokens`, `Reported` |
 | Discovery | `OpenAIModelOptions`: `Spec`, `APIKey`, `UserAgent`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `DiscoverModelOptions`: `Catalog`, `Provider`, `Model`, `APIKey`, `BaseURL`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `CatalogConfig`: `URL`, `StateDir`, `HTTPClient`, `TTL`, `Timeout`, `UserAgent`, `Validate`; `CatalogModel`: `ID`, `Name`, `Provider`, `Dialect`, `BaseURL`, `ContextWindow`, `InputLimit`, `MaxOutputTokens`, `ToolCall`, `Reasoning`, `ThinkingEfforts`, `ImageInput`, `Deprecated`, `Status`, `Unavailable`, `Pricing`, `Validate`; `Catalog`: `Lookup`, `Price`, `Usable`, `SortedModels`; `CatalogListing`: `Provider`, `FetchedAt`, `Models`, `Warnings`; helpers `ValidateCatalogURL`, `ValidateBaseURL`, `CatalogOptions.Validate` |
-| Tools | `Tool`: `Name`, `Description`, `InputSchema`, `Run`, `ConcurrencySafe`; `ToolResult`: `OK`, `Code`, `Output`, `Error`, `ExitCode`, `TimedOut`, `Truncated`, `Details`, `Image`; `ToolSchema`: `Name`, `Description`, `Parameters`; `ToolsConfig`: `Disable`, `RootGrant`, `Extra`, `WebSearch`, `WebFetch`, `ImageGeneration`, `Delegation`; `ToolRequest`: `Tool`, `Call`, `Intent`, `Turn`, `Session`, `Agent`, `Path`; `Deny`: `Reason`; `WebSearchConfig`: `BaseURL`, `Timeout`; `WebFetchConfig`: `Provider`, `Endpoint`, `Key`, `Timeout`, `UserAgent`, `AllowedOrigins`; `ImageGenerationConfig`: `Endpoint`, `Key`, `Model`, `Timeout`; helpers `TextResult`, `ErrorResult`, `Name*`, `NamesFor`, `ParseDelegateArgs`, `ParseTodoDetails`, `IntentLine` |
+| Tools | `Tool`: `Name`, `Description`, `InputSchema`, `Run`, `ConcurrencySafe`; `ToolResult`: `OK`, `Code`, `Output`, `Error`, `ExitCode`, `TimedOut`, `Truncated`, `Details`, `Image`; `ToolSchema`: `Name`, `Description`, `Parameters`; `ToolsConfig`: `Disable`, `RootGrant`, `Extra`, `WebSearch`, `WebFetch`, `ImageGeneration`, `ModelGeneration`, `Delegation`; `ToolRequest`: `Tool`, `Call`, `Intent`, `Turn`, `Session`, `Agent`, `Path`; `Deny`: `Reason`; `WebSearchConfig`: `BaseURL`, `Timeout`; `WebFetchConfig`: `Provider`, `Endpoint`, `Key`, `Timeout`, `UserAgent`, `AllowedOrigins`; `ImageGenerationConfig`: `Endpoint`, `Key`, `Model`, `Timeout`; `ModelGenerationConfig`: `Endpoint`, `Key`, `Model`, `Timeout`; helpers `TextResult`, `ErrorResult`, `Name*`, `NamesFor`, `ParseDelegateArgs`, `ParseTodoDetails`, `IntentLine` |
 | Delegation | `AgentDefinition`: `Name`, `Description`, `Prompt`, `Tools`, `Model`, `ThinkingEffort`, `MaxTurns`; `DelegationConfig`: `Agents`, `MaxSubagents`, `MaxTaskBytes`, `ResolveModel`, `ObserveChild`; `ChildTarget`: `CallID`, `Index`, `Agent`, `Session`, `Intent`, `Model`, `Effort`, `Tools` |
-| Enumerations | `Role`: `RoleSystem`, `RoleUser`, `RoleAssistant`, `RoleTool`; `FinishReason`: `FinishStop`, `FinishLength`, `FinishToolCalls`, `FinishContentFilter`, `FinishOther`; `StopReason`: `StopCompleted`, `StopMaxTurns`, `StopTokenLimit`, `StopTimeLimit`, `StopProviderError`, `StopProtocolError`, `StopStuck`, `StopInterrupted`, `StopInternalError`; `Dialect`: `DialectChat`, `DialectResponses`, `DialectCustom`; `ToolName`: the nine built-in names plus `ToolDelegate`; `NoticeKind`: `NoticeRetry`, `NoticeCompaction`, `NoticeLimit`, `NoticeInterrupt`, `NoticeRepair`, `NoticeWarning`, `NoticeError`, `Failure`; `Subagent*` status constants; `WebFetchProvider`: `WebFetchBuiltin`, `WebFetchCrawl4AI`; `EventKind*`; `TranscriptKind`: `TranscriptRun`, `TranscriptUser`, `TranscriptAssistant`, `TranscriptTool`, `TranscriptNotice` |
+| Enumerations | `Role`: `RoleSystem`, `RoleUser`, `RoleAssistant`, `RoleTool`; `FinishReason`: `FinishStop`, `FinishLength`, `FinishToolCalls`, `FinishContentFilter`, `FinishOther`; `StopReason`: `StopCompleted`, `StopMaxTurns`, `StopTokenLimit`, `StopTimeLimit`, `StopProviderError`, `StopProtocolError`, `StopStuck`, `StopInterrupted`, `StopInternalError`; `Dialect`: `DialectChat`, `DialectResponses`, `DialectCustom`; `ToolName`: the ten built-in names plus `ToolDelegate`; `NoticeKind`: `NoticeRetry`, `NoticeCompaction`, `NoticeLimit`, `NoticeInterrupt`, `NoticeRepair`, `NoticeWarning`, `NoticeError`, `Failure`; `Subagent*` status constants; `WebFetchProvider`: `WebFetchBuiltin`, `WebFetchCrawl4AI`; `EventKind*`; `TranscriptKind`: `TranscriptRun`, `TranscriptUser`, `TranscriptAssistant`, `TranscriptTool`, `TranscriptNotice` |
 | Errors and versions | Sentinels `ErrClosed`, `ErrBusy`, `ErrEmptyTask`, `ErrIteratorConsumed`, `ErrSessionNotFound`, `ErrSessionLocked`, `ErrInvalidSessionID`, `ErrModelRequired`, `ErrToolConflict`, `ErrToolMismatch`, `ErrSteeringFull`, `ErrNoSuchChild`, `ErrAuth`, `ErrStreamLoop`, `ErrStreamIdleTimeout`, `ErrModelUnavailable`; `ConfigError`: `Field`, `Value`, `Detail`; `ProviderError`: `StatusCode`, `Retryable`, `Err`; `SchemaVersion`, `Version()` |
 
 Behavioral rules that the field lists do not show:
@@ -144,10 +146,11 @@ Behavioral rules that the field lists do not show:
   child intersection; `session_start.root_tools` records the root grant, and nil
   means the session grant.
 - `ToolsConfig.ImageGeneration` enables `generate_image`; nil omits it from the
-  default grant. `Resume` and a `Fork` with nil `Tools` reject a session whose
-  recorded grant includes `generate_image` unless `Tools.ImageGeneration` is
-  supplied (`ErrToolMismatch`); a `Fork` with an explicit `Tools` value can
-  remove the tool.
+  default grant. `ToolsConfig.ModelGeneration` enables `generate_model`; nil
+  omits it from the default grant. `Resume` and a `Fork` with nil `Tools` reject
+  a session whose recorded grant includes either tool unless the matching
+  configuration is supplied (`ErrToolMismatch`); a `Fork` with an explicit
+  `Tools` value can remove the tool.
 - `Transcript` and `Agent.Transcript` read a byte snapshot of the log without
   the session lock or the in-memory event slice, so both tolerate a live writer
   and a torn final line. `Transcript` accepts a root, child, or fork session ID;
@@ -170,10 +173,11 @@ Behavioral rules that the field lists do not show:
   root). `Session` is the unique identity because one definition may run more
   than once. Both fields are empty on model request, response, and event DTOs.
 - `ToolRequest.Path` is the absolute, lexically cleaned target of `read_file`,
-  `read_image`, `edit_file`, `search`, or `generate_image`; a relative argument
-  is joined to the workspace, `search` defaults to the workspace root, and
-  `generate_image` reports its output path. It is empty for every other tool
-  and when the arguments carry no usable path. It is not symlink-resolved, and
+  `read_image`, `edit_file`, `search`, `generate_image`, or `generate_model`; a
+  relative argument is joined to the workspace, `search` defaults to the
+  workspace root, and `generate_image` and `generate_model` report their output
+  path. It is empty for every other tool and when the arguments carry no usable
+  path. It is not symlink-resolved, and
   `run_command` has no `Path` because its writes are not constrained by `cwd`.
   The built-in tools still perform containment and symlink checks; `Path` is
   policy input, not validation.
