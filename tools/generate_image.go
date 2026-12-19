@@ -464,7 +464,11 @@ func (t *imageGenerationTool) generate(ctx context.Context, req generateImageReq
 		message := fmt.Sprintf("generate_image: provider %s returned HTTP %s", providerHost(t.endpoint), resp.Status)
 		switch resp.StatusCode {
 		case http.StatusUnauthorized, http.StatusForbidden:
-			message += " (the provider rejected the configured key)"
+			if t.key != "" {
+				message += " (the provider rejected the configured key)"
+			} else {
+				message += " (the provider rejected the request)"
+			}
 		case http.StatusTooManyRequests:
 			message += " (the provider is rate limiting)"
 		}
@@ -595,9 +599,9 @@ func (t *imageGenerationTool) decodeImages(data []byte, requested int) ([]normal
 	var envelope imageGenerationEnvelope
 	if err := jsonv2.Unmarshal(data, &envelope); err != nil {
 		return nil, imageGenErrorf(CodeFetchFailed, "%s",
-			t.redact(fmt.Sprintf("generate_image: decode provider response: %v", err)))
+			t.cleanDetail(fmt.Sprintf("generate_image: decode provider response: %v", err)))
 	}
-	if len(bytes.TrimSpace(envelope.Error)) > 0 {
+	if imageErrorPresent(envelope.Error) {
 		detail := t.providerDetail(envelope.Error)
 		if detail == "" {
 			detail = "unknown error"
@@ -676,6 +680,20 @@ func prepareGeneratedImage(label string, raw []byte) (normalizedImage, error) {
 	return normalizeSourceImage(label, raw, srcImg)
 }
 
+// imageErrorPresent reports whether a provider error member carries a value:
+// a missing, null, or empty-string member is not an error.
+func imageErrorPresent(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var value string
+	if err := jsonv2.Unmarshal(trimmed, &value); err == nil {
+		return strings.TrimSpace(value) != ""
+	}
+	return true
+}
+
 // redact removes the configured key from model-visible text.
 func (t *imageGenerationTool) redact(text string) string {
 	if t.key == "" {
@@ -684,15 +702,23 @@ func (t *imageGenerationTool) redact(text string) string {
 	return strings.ReplaceAll(text, t.key, "[redacted]")
 }
 
-// providerDetail extracts, redacts, sanitizes, and caps the provider's error
-// text. The configured key is never returned, even if the provider echoes it.
+// cleanDetail sanitizes, collapses, redacts, and caps provider text. Redaction
+// runs after sanitization and whitespace collapse so a key split by control
+// characters or newlines cannot reassemble into the secret in the result.
+func (t *imageGenerationTool) cleanDetail(text string) string {
+	text = strings.Join(strings.Fields(sanitizeWebText(text)), " ")
+	text = t.redact(text)
+	return truncateRunes(text, maxImageGenErrorRunes)
+}
+
+// providerDetail extracts, sanitizes, redacts, and caps the provider's error
+// text. The configured key is never returned, even if the provider splits or
+// echoes it.
 func (t *imageGenerationTool) providerDetail(body []byte) string {
 	if len(body) == 0 {
 		return ""
 	}
-	text := t.redact(imageProviderErrorText(body))
-	text = strings.Join(strings.Fields(sanitizeWebText(text)), " ")
-	return truncateRunes(text, maxImageGenErrorRunes)
+	return t.cleanDetail(imageProviderErrorText(body))
 }
 
 // imageProviderErrorText prefers the message inside a JSON error object or a

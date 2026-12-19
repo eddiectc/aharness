@@ -204,6 +204,60 @@ func TestAgentGeneratesAndViewsImageInSameSession(t *testing.T) {
 	}
 }
 
+func TestGenerateImageResumeRequiresProviderConfig(t *testing.T) {
+	imageTools := func() *aharness.ToolsConfig {
+		return &aharness.ToolsConfig{
+			ImageGeneration: &aharness.ImageGenerationConfig{
+				Endpoint: "https://example.com/v1",
+				Model:    "image-model",
+			},
+		}
+	}
+	ag, _, stateDir := newTestAgent(t, imageTools(), &scriptedModel{})
+	id := ag.ID()
+	if err := ag.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	_, err := aharness.Resume(context.Background(), aharness.Config{
+		StateDir:  stateDir,
+		UserAgent: "aharness-test/1.0",
+		Model:     testModel(&scriptedModel{}),
+	}, id)
+	if !errors.Is(err, aharness.ErrToolMismatch) {
+		t.Fatalf("Resume without Tools.ImageGeneration error = %v, want ErrToolMismatch", err)
+	}
+
+	resumed, err := aharness.Resume(context.Background(), aharness.Config{
+		StateDir:  stateDir,
+		UserAgent: "aharness-test/1.0",
+		Model:     testModel(&scriptedModel{}),
+		Tools:     imageTools(),
+	}, id)
+	if err != nil {
+		t.Fatalf("Resume with matching Tools configuration: %v", err)
+	}
+	_ = resumed.Close()
+
+	forked, err := aharness.Fork(context.Background(), aharness.Config{
+		StateDir:  stateDir,
+		UserAgent: "aharness-test/1.0",
+		Model:     testModel(&scriptedModel{}),
+		Tools:     &aharness.ToolsConfig{},
+	}, id)
+	if err != nil {
+		t.Fatalf("Fork with explicit Tools: %v", err)
+	}
+	defer func() { _ = forked.Close() }()
+	state, err := forked.State()
+	if err != nil {
+		t.Fatalf("fork State: %v", err)
+	}
+	if slices.Contains(state.Tools, aharness.ToolGenerateImage) {
+		t.Fatalf("forked Tools = %v, want generate_image removed", state.Tools)
+	}
+}
+
 func TestGenerateImageConfigRejectsUnsafeEndpointAndKey(t *testing.T) {
 	for _, tc := range []struct {
 		name string

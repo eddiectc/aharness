@@ -178,7 +178,10 @@ does the same. A session's grant includes `generate_image` only when the host
 configured `ToolsConfig.ImageGeneration` (or a component host granted it
 explicitly); the toolset version still advances for every new session, so a
 host without image configuration keeps the same prompt text and grant names as
-v3.
+v3. A facade `Resume` or a `Fork` with nil `Tools` rejects a recorded grant
+that includes `generate_image` with `ErrToolMismatch` unless
+`Tools.ImageGeneration` is supplied; a `Fork` with an explicit `Tools` value
+can remove the tool.
 
 `edit_file` writes atomically: create a temp file in the same directory with
 `O_CREATE|O_EXCL` and a random name, write, call `f.Chmod(existingMode)` through

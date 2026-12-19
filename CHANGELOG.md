@@ -44,7 +44,9 @@ and grant names as `toolset-v3`.
 - The toolset version is now `toolset-v4`; `toolset-v3` is frozen for replay
   and cannot be granted `generate_image`. A host without image configuration
   sees the same prompt text and grant names as before; only the recorded
-  toolset version advances.
+  toolset version advances. Resuming or forking a session that recorded
+  `generate_image` requires `Tools.ImageGeneration`, or an explicit `Tools`
+  value on Fork, and otherwise returns `ErrToolMismatch`.
 
 ## [v0.13.0] - 2026-12-17
 

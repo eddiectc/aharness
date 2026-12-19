@@ -42,8 +42,8 @@ func FuzzGenerateImageResponse(f *testing.F) {
 			t.Fatalf("returned %d images, cap %d", len(images), maxImageGenCount)
 		}
 		for _, img := range images {
-			if len(img.Data) == 0 || len(img.Data) > MaxImageBytes {
-				t.Fatalf("image is %d bytes, cap %d", len(img.Data), MaxImageBytes)
+			if len(img.Data) == 0 || len(img.Data) > maxReadFileBytes {
+				t.Fatalf("image is %d bytes, cap %d", len(img.Data), maxReadFileBytes)
 			}
 			if img.MediaType != "image/png" && img.MediaType != "image/jpeg" {
 				t.Fatalf("image media type = %q", img.MediaType)

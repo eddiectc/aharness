@@ -143,6 +143,11 @@ Behavioral rules that the field lists do not show:
   session. The session grant (`session_start.tools`) remains the authority for
   child intersection; `session_start.root_tools` records the root grant, and nil
   means the session grant.
+- `ToolsConfig.ImageGeneration` enables `generate_image`; nil omits it from the
+  default grant. `Resume` and a `Fork` with nil `Tools` reject a session whose
+  recorded grant includes `generate_image` unless `Tools.ImageGeneration` is
+  supplied (`ErrToolMismatch`); a `Fork` with an explicit `Tools` value can
+  remove the tool.
 - `Transcript` and `Agent.Transcript` read a byte snapshot of the log without
   the session lock or the in-memory event slice, so both tolerate a live writer
   and a torn final line. `Transcript` accepts a root, child, or fork session ID;

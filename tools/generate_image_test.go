@@ -466,6 +466,8 @@ func TestGenerateImagePathContainment(t *testing.T) {
 		{"existing directory", `{"prompt":"x","path":"art"}`, CodeInvalidArgs},
 		{"missing parent", `{"prompt":"x","path":"missing/logo.png"}`, CodeNotFound},
 		{"second count target symlink", `{"prompt":"x","path":"art/taken.png","count":2}`, CodeOutsideWorkspace},
+		{"reference escape", `{"prompt":"x","path":"art/ok.png","references":["../ref.png"]}`, CodeOutsideWorkspace},
+		{"reference git component", `{"prompt":"x","path":"art/ok.png","references":[".git/config"]}`, CodeGitProtected},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -515,6 +517,17 @@ func TestGenerateImageProviderErrors(t *testing.T) {
 		{name: "gateway timeout", status: http.StatusGatewayTimeout, body: `{}`, wantCode: CodeTimeout, wantText: "HTTP 504", timedOut: true},
 		{name: "invalid json", status: http.StatusOK, body: `{`, wantCode: CodeFetchFailed, wantText: "decode provider response"},
 		{name: "truncated json redacts key", status: http.StatusOK, body: `{"echo":"test-key`, wantCode: CodeFetchFailed, wantText: "decode provider response", wantNoKey: true},
+		{name: "null error with data", status: http.StatusOK,
+			body:     fmt.Sprintf(`{"error":null,"data":[{"b64_json":%q}]}`, base64.StdEncoding.EncodeToString(png)),
+			wantCode: CodeOK, wantText: "Generated 1 image"},
+		{name: "empty error with data", status: http.StatusOK,
+			body:     fmt.Sprintf(`{"error":"","data":[{"b64_json":%q}]}`, base64.StdEncoding.EncodeToString(png)),
+			wantCode: CodeOK, wantText: "Generated 1 image"},
+		{name: "null error without data", status: http.StatusOK, body: `{"error":null,"data":[]}`, wantCode: CodeFetchFailed, wantText: "returned no images"},
+		{name: "object error", status: http.StatusOK, body: `{"error":{"message":"policy blocked"}}`, wantCode: CodeFetchFailed, wantText: "policy blocked"},
+		{name: "key split by control", status: http.StatusOK,
+			body:     `{"error":{"message":"bad test-\u0000key"}}`,
+			wantCode: CodeFetchFailed, wantText: "bad", wantNoKey: true, wantRedacted: true},
 		{name: "no images", status: http.StatusOK, body: `{"data":[]}`, wantCode: CodeFetchFailed, wantText: "returned no images"},
 		{name: "url only", status: http.StatusOK, body: `{"data":[{"url":"https://example.com/a.png"}]}`, wantCode: CodeFetchFailed, wantText: "b64_json"},
 		{name: "invalid base64", status: http.StatusOK, body: `{"data":[{"b64_json":"***"}]}`, wantCode: CodeFetchFailed, wantText: "base64"},
@@ -594,6 +607,124 @@ func TestGenerateImageTimeout(t *testing.T) {
 	}
 	if !strings.Contains(res.Error, "timed out after") {
 		t.Errorf("error = %q, want the timeout bound", res.Error)
+	}
+}
+
+func TestGenerateImageProviderRedactsSplitKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"bad space\nkey here"}}`)
+	}))
+	t.Cleanup(server.Close)
+	ws, _ := newTestWorkspace(t)
+	r := NewRegistry(ws, Options{
+		UserAgent:            "aharness/test",
+		ImageGenerationURL:   server.URL,
+		ImageGenerationKey:   "space key",
+		ImageGenerationModel: "image-model",
+	})
+	res := generateImage(t, r, `{"intent":"draw","prompt":"a dot","path":"out.png"}`)
+	if res.OK || res.Code != CodeHTTPError {
+		t.Fatalf("result = %+v, want http_error", res)
+	}
+	if strings.Contains(res.Error, "space key") {
+		t.Errorf("error leaked the split provider key: %q", res.Error)
+	}
+	if !strings.Contains(res.Error, "[redacted]") {
+		t.Errorf("error = %q, want redaction", res.Error)
+	}
+}
+
+func TestGenerateImageUnauthorizedWithoutKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(server.Close)
+	ws, _ := newTestWorkspace(t)
+	r := NewRegistry(ws, Options{
+		UserAgent:            "aharness/test",
+		ImageGenerationURL:   server.URL,
+		ImageGenerationModel: "image-model",
+	})
+	res := generateImage(t, r, `{"intent":"draw","prompt":"a dot","path":"out.png"}`)
+	if res.OK || res.Code != CodeHTTPError {
+		t.Fatalf("result = %+v, want http_error", res)
+	}
+	if strings.Contains(res.Error, "configured key") || !strings.Contains(res.Error, "rejected the request") {
+		t.Errorf("error = %q, want the no-key rejection wording", res.Error)
+	}
+}
+
+func TestGenerateImageDoesNotFollowRedirect(t *testing.T) {
+	var targetHits atomic.Int32
+	var leakedKey atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		if r.Header.Get("Authorization") != "" {
+			leakedKey.Store(true)
+		}
+		_, _ = io.WriteString(w, imageEnvelope(solidPNG(t, 8, 8)))
+	}))
+	t.Cleanup(target.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/images/generations", http.StatusFound)
+	}))
+	t.Cleanup(redirector.Close)
+	r, _ := newGenerateImageRegistry(t, redirector.URL, Options{})
+	res := generateImage(t, r, `{"intent":"draw","prompt":"a dot","path":"out.png"}`)
+	if res.OK || res.Code != CodeHTTPError {
+		t.Fatalf("result = %+v, want http_error", res)
+	}
+	if targetHits.Load() != 0 {
+		t.Errorf("redirect target received %d request(s), want 0", targetHits.Load())
+	}
+	if leakedKey.Load() {
+		t.Errorf("redirect target received the configured key")
+	}
+	if strings.Contains(res.Error, "test-key") {
+		t.Errorf("error leaked the configured key: %q", res.Error)
+	}
+}
+
+func TestGenerateImageMidFlightCanceled(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	r, _ := newGenerateImageRegistry(t, server.URL, Options{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan Result, 1)
+	go func() {
+		done <- r.Execute(ctx, NameGenerateImage, json.RawMessage(`{"intent":"draw","prompt":"a dot","path":"out.png"}`))
+	}()
+	<-started
+	cancel()
+	res := <-done
+	if res.OK || res.Code != CodeCanceled {
+		t.Fatalf("result = %+v, want canceled", res)
+	}
+	if res.TimedOut {
+		t.Errorf("TimedOut = true for a parent cancellation")
+	}
+}
+
+func TestGenerateImageOversizedResponse(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		buf := make([]byte, 1<<20)
+		for written := 0; written <= maxImageGenResponseBytes; written += len(buf) {
+			if _, err := w.Write(buf); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(server.Close)
+	r, _ := newGenerateImageRegistry(t, server.URL, Options{})
+	res := generateImage(t, r, `{"intent":"draw","prompt":"a dot","path":"out.png"}`)
+	if res.OK || res.Code != CodeTooLarge {
+		t.Fatalf("result = %+v, want too_large", res)
 	}
 }
 

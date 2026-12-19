@@ -155,9 +155,11 @@ when `ToolsConfig.ImageGeneration` supplies an OpenAI-compatible endpoint,
 model, and optional key. Without that configuration `generate_image` stays out
 of the session grant and the prompt and grant names are unchanged.
 `generate_image` saves images in the workspace for `read_image`, and the
-provider is never defaulted. The tools, their parameters, and their behavior are
-enumerated in [architecture §5](docs/architecture/tools.md#5-tools); the caps
-and timeouts are in [limits.md](docs/limits.md).
+provider is never defaulted. A session that recorded it needs
+`Tools.ImageGeneration` when resumed, or an explicit `Tools` on Fork. The
+tools, their parameters, and their behavior are enumerated in
+[architecture §5](docs/architecture/tools.md#5-tools); the caps and timeouts
+are in [limits.md](docs/limits.md).
 
 `ToolsConfig.Disable` removes a builtin, `Extra` registers caller tools, and
 `RootGrant` narrows what the root is offered and may call without changing the
