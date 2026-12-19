@@ -211,10 +211,10 @@ type ToolPolicyRequest struct {
 	Session string
 	Agent   string
 	// Path is the absolute, lexically cleaned target of a built-in file tool:
-	// read_file, read_image, edit_file, search, or generate_image. It is empty
-	// for other tools and when the arguments do not carry a usable path. It is
-	// not symlink-resolved; the tool remains responsible for containment and
-	// symlink checks.
+	// read_file, read_image, edit_file, search, generate_image, or
+	// generate_model. It is empty for other tools and when the arguments do not
+	// carry a usable path. It is not symlink-resolved; the tool remains
+	// responsible for containment and symlink checks.
 	Path string
 }
 

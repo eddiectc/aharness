@@ -198,6 +198,32 @@ func TestConfigValidation(t *testing.T) {
 				}}},
 			wantDetail: "must not be negative",
 		},
+		{
+			name: "model generation missing endpoint",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ModelGeneration: &aharness.ModelGenerationConfig{Model: "mesh"}}},
+			wantDetail: "3D model generation endpoint is required",
+		},
+		{
+			name: "model generation bad endpoint",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ModelGeneration: &aharness.ModelGenerationConfig{Endpoint: "ftp://example.com", Model: "mesh"}}},
+			wantDetail: "scheme must be http or https",
+		},
+		{
+			name: "model generation missing model",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ModelGeneration: &aharness.ModelGenerationConfig{Endpoint: "https://example.com/v1"}}},
+			wantDetail: "3D model generation model is required",
+		},
+		{
+			name: "model generation negative timeout",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ModelGeneration: &aharness.ModelGenerationConfig{
+					Endpoint: "https://example.com/v1", Model: "mesh", Timeout: -1,
+				}}},
+			wantDetail: "must not be negative",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

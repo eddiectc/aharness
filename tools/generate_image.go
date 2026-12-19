@@ -3,7 +3,6 @@ package tools
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,7 +46,6 @@ const (
 	maxImageGenResponseBytes = 32 << 20
 	maxImageGenImageBytes    = 16 << 20
 	maxImageGenErrorBytes    = 4 << 10
-	maxImageGenErrorRunes    = 400
 )
 
 // generateImageArgs is the typed argument shape for generate_image. It must
@@ -71,98 +68,20 @@ type generateImageRequest struct {
 	Count      int
 }
 
-// generateImageReference is one validated, bounded reference image for the
-// multipart edit request.
-type generateImageReference struct {
-	mediaType string
-	filename  string
-	data      []byte
-}
-
-// generateImageError is a coded generate_image failure. It carries an optional
-// timeout flag so the result can mark TimedOut alongside CodeTimeout.
-type generateImageError struct {
-	code     Code
-	msg      string
-	timedOut bool
-}
-
-func (e *generateImageError) Error() string { return e.msg }
-
-func imageGenErrorf(code Code, format string, args ...any) error {
-	return &generateImageError{code: code, msg: fmt.Sprintf(format, args...)}
-}
-
-func imageGenTimeoutError(format string, args ...any) error {
-	return &generateImageError{code: CodeTimeout, msg: fmt.Sprintf(format, args...), timedOut: true}
-}
-
 // ParseImageGenerationEndpoint validates and normalizes the operator-supplied
 // OpenAI-compatible image API base URL. An empty value is returned unchanged;
 // the caller decides whether a provider is configured. The returned URL has no
 // trailing slash so the tool can append /images/generations or /images/edits.
 func ParseImageGenerationEndpoint(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
-	if len(raw) > MaxImageEndpointBytes {
-		return "", fmt.Errorf("invalid image generation endpoint: %d bytes exceeds the %d-byte limit", len(raw), MaxImageEndpointBytes)
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid image generation endpoint %q: %w", raw, err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return "", fmt.Errorf("invalid image generation endpoint %q: scheme must be http or https", raw)
-	}
-	if u.Host == "" || u.Hostname() == "" {
-		return "", fmt.Errorf("invalid image generation endpoint %q: missing host", raw)
-	}
-	if u.User != nil {
-		return "", fmt.Errorf("invalid image generation endpoint %q: userinfo is not allowed", raw)
-	}
-	if u.RawQuery != "" || u.ForceQuery {
-		return "", fmt.Errorf("invalid image generation endpoint %q: query is not allowed", raw)
-	}
-	if u.Fragment != "" {
-		return "", fmt.Errorf("invalid image generation endpoint %q: fragment is not allowed", raw)
-	}
-	u.Path = strings.TrimRight(u.Path, "/")
-	u.RawPath = ""
-	u.Fragment = ""
-	u.RawFragment = ""
-	return u.String(), nil
+	return parseGenerationEndpoint(raw, "image generation", MaxImageEndpointBytes)
 }
 
 // ValidateImageGenerationConfig checks the image provider configuration: the
 // endpoint and model are required, the key is optional, and every value is
 // bounded and header-safe.
 func ValidateImageGenerationConfig(endpoint, key, model string) error {
-	if endpoint == "" {
-		return errors.New("image generation endpoint is required")
-	}
-	if _, err := ParseImageGenerationEndpoint(endpoint); err != nil {
-		return err
-	}
-	if strings.TrimSpace(model) == "" {
-		return errors.New("image generation model is required")
-	}
-	if len(model) > MaxImageModelBytes {
-		return fmt.Errorf("invalid image generation model: %d bytes exceeds the %d-byte limit", len(model), MaxImageModelBytes)
-	}
-	if !utf8.ValidString(model) {
-		return errors.New("invalid image generation model: must be valid UTF-8")
-	}
-	if hasControl(model) {
-		return errors.New("invalid image generation model: control characters are not allowed")
-	}
-	if len(key) > MaxImageKeyBytes {
-		return fmt.Errorf("invalid image generation key: %d bytes exceeds the %d-byte limit", len(key), MaxImageKeyBytes)
-	}
-	if hasControl(key) {
-		return errors.New("invalid image generation key: control characters are not allowed")
-	}
-	return nil
+	return validateGenerationConfig("image generation", endpoint, key, model,
+		MaxImageEndpointBytes, MaxImageModelBytes, MaxImageKeyBytes)
 }
 
 // imageGenerationTool is the configured OpenAI-compatible image provider client.
@@ -208,27 +127,8 @@ func newImageGenerationTool(opts Options) *imageGenerationTool {
 	if t.timeout > ImageTimeoutMax {
 		t.timeout = ImageTimeoutMax
 	}
-	t.client = newImageGenerationClient(t.timeout)
+	t.client = newGenerationClient(t.timeout)
 	return t
-}
-
-// newImageGenerationClient builds the dedicated provider client. It never uses
-// http.DefaultClient, never reads proxy environment variables, never disables
-// TLS verification, keeps no cookie jar, and never follows a redirect, so the
-// bearer key cannot leave the configured endpoint.
-func newImageGenerationClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:                  nil,
-			ForceAttemptHTTP2:      true,
-			TLSHandshakeTimeout:    min(10*time.Second, timeout),
-			MaxResponseHeaderBytes: maxWebHeaderBytes,
-			MaxIdleConns:           2,
-			IdleConnTimeout:        30 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 }
 
 func (r *Registry) executeGenerateImage(ctx context.Context, args json.RawMessage) Result {
@@ -259,14 +159,14 @@ func (r *Registry) executeGenerateImage(ctx context.Context, args json.RawMessag
 	if err != nil {
 		return errorResult(err)
 	}
-	refs, err := r.loadGenerateImageReferences(req.References)
+	refs, err := r.loadProviderImageReferences(req.References)
 	if err != nil {
 		return errorResult(err)
 	}
 	start := time.Now()
 	images, err := tool.generate(ctx, req, refs)
 	if err != nil {
-		return generateImageErrorResult(err, start)
+		return providerErrorResult(err, start)
 	}
 	return r.writeGenerateImages(targets, images, req.Count, start)
 }
@@ -328,7 +228,7 @@ func (r *Registry) prepareGenerateImageTargets(base string, count int) ([]string
 	targets := make([]string, 0, count)
 	for i := range count {
 		target := generatedImageTarget(rel, i)
-		if err := r.checkGenerateImageTarget(target); err != nil {
+		if err := r.checkGeneratedTarget(target); err != nil {
 			return nil, err
 		}
 		targets = append(targets, target)
@@ -346,9 +246,9 @@ func generatedImageTarget(base string, index int) string {
 	return fmt.Sprintf("%s-%d%s", strings.TrimSuffix(base, ext), index+1, ext)
 }
 
-// checkGenerateImageTarget requires an existing real parent directory and
-// either a missing trailing entry or a regular, non-symlink file.
-func (r *Registry) checkGenerateImageTarget(rel string) error {
+// checkGeneratedTarget requires an existing real parent directory and either a
+// missing trailing entry or a regular, non-symlink file.
+func (r *Registry) checkGeneratedTarget(rel string) error {
 	if dir := filepath.Dir(rel); dir != "." {
 		info, err := r.ws.lstatComponents(dir)
 		if err != nil {
@@ -369,56 +269,6 @@ func (r *Registry) checkGenerateImageTarget(rel string) error {
 		return fmt.Errorf("%w: %s", errNotRegular, rel)
 	}
 	return nil
-}
-
-// loadGenerateImageReferences reads, validates, and bounds every reference
-// image. PNG and JPEG sources within the read_image source cap are forwarded
-// unchanged; other accepted sources are normalized for the provider.
-func (r *Registry) loadGenerateImageReferences(paths []string) ([]generateImageReference, error) {
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	refs := make([]generateImageReference, 0, len(paths))
-	for i, refPath := range paths {
-		raw, err := r.readCappedFile(refPath, maxReadFileBytes)
-		if err != nil {
-			return nil, err
-		}
-		label := fmt.Sprintf("reference %s", refPath)
-		srcImg, err := decodeImageSource(label, raw, "")
-		if err != nil {
-			return nil, err
-		}
-		data := raw
-		mediaType := srcImg.mediaType
-		if mediaType == "image/gif" {
-			img, err := normalizeSourceImage(label, raw, srcImg)
-			if err != nil {
-				return nil, err
-			}
-			data = img.Data
-			mediaType = img.MediaType
-		}
-		refs = append(refs, generateImageReference{
-			mediaType: mediaType,
-			filename:  fmt.Sprintf("reference-%d%s", i+1, imageFileExtension(mediaType)),
-			data:      data,
-		})
-	}
-	return refs, nil
-}
-
-func imageFileExtension(mediaType string) string {
-	switch mediaType {
-	case model.MediaTypePNG:
-		return ".png"
-	case model.MediaTypeJPEG:
-		return ".jpg"
-	case "image/gif":
-		return ".gif"
-	default:
-		return ".img"
-	}
 }
 
 // imageGenerationRequest is the JSON body for /images/generations.
@@ -444,22 +294,22 @@ type imageGenerationItem struct {
 
 // generate performs one provider call. Generate images is never retried
 // automatically; the model decides whether to try again.
-func (t *imageGenerationTool) generate(ctx context.Context, req generateImageRequest, refs []generateImageReference) ([]normalizedImage, error) {
+func (t *imageGenerationTool) generate(ctx context.Context, req generateImageRequest, refs []providerImageReference) ([]normalizedImage, error) {
 	rctx, cancel := context.WithTimeout(ctx, t.timeout)
 	defer cancel()
 	httpReq, err := t.buildRequest(rctx, req, refs)
 	if err != nil {
-		return nil, imageGenErrorf(CodeInternal, "generate_image: %v", err)
+		return nil, providerErrorf(CodeInternal, "generate_image: %v", err)
 	}
 	resp, err := t.client.Do(httpReq)
 	if err != nil {
-		return nil, t.requestError(ctx, rctx, err, "request")
+		return nil, providerRequestError(ctx, rctx, err, "generate_image", t.endpoint, t.timeout, "request")
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxImageGenErrorBytes))
-		detail := t.providerDetail(body)
+		detail := providerErrorMessage(body, t.key)
 		drainWebBody(resp.Body)
 		message := fmt.Sprintf("generate_image: provider %s returned HTTP %s", providerHost(t.endpoint), resp.Status)
 		switch resp.StatusCode {
@@ -476,17 +326,17 @@ func (t *imageGenerationTool) generate(ctx context.Context, req generateImageReq
 			message += ": " + detail
 		}
 		if resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusGatewayTimeout {
-			return nil, &generateImageError{code: CodeTimeout, msg: message, timedOut: true}
+			return nil, &providerToolError{code: CodeTimeout, msg: message, timedOut: true}
 		}
-		return nil, imageGenErrorf(CodeHTTPError, "%s", message)
+		return nil, providerErrorf(CodeHTTPError, "%s", message)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxImageGenResponseBytes+1))
 	if err != nil {
-		return nil, t.requestError(ctx, rctx, err, "read response")
+		return nil, providerRequestError(ctx, rctx, err, "generate_image", t.endpoint, t.timeout, "read response")
 	}
 	if len(data) > maxImageGenResponseBytes {
-		return nil, imageGenErrorf(CodeTooLarge,
+		return nil, providerErrorf(CodeTooLarge,
 			"generate_image: provider response exceeds %d bytes", maxImageGenResponseBytes)
 	}
 	return t.decodeImages(data, req.Count)
@@ -494,7 +344,7 @@ func (t *imageGenerationTool) generate(ctx context.Context, req generateImageReq
 
 // buildRequest constructs the JSON generations request or, with reference
 // images, the multipart edits request.
-func (t *imageGenerationTool) buildRequest(ctx context.Context, req generateImageRequest, refs []generateImageReference) (*http.Request, error) {
+func (t *imageGenerationTool) buildRequest(ctx context.Context, req generateImageRequest, refs []providerImageReference) (*http.Request, error) {
 	var (
 		body        io.Reader
 		contentType string
@@ -579,37 +429,23 @@ func (t *imageGenerationTool) buildRequest(ctx context.Context, req generateImag
 	return httpReq, nil
 }
 
-// requestError classifies a provider transport failure without matching error
-// strings.
-func (t *imageGenerationTool) requestError(parent, timeoutCtx context.Context, err error, operation string) error {
-	if perr := parent.Err(); perr != nil {
-		return perr
-	}
-	if errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || isWebTimeout(err) {
-		return imageGenTimeoutError("generate_image: provider %s %s timed out after %s",
-			providerHost(t.endpoint), operation, t.timeout)
-	}
-	return imageGenErrorf(CodeFetchFailed, "generate_image: provider %s %s: %v",
-		providerHost(t.endpoint), operation, err)
-}
-
 // decodeImages validates the provider envelope and prepares each returned
 // image for the workspace.
 func (t *imageGenerationTool) decodeImages(data []byte, requested int) ([]normalizedImage, error) {
 	var envelope imageGenerationEnvelope
 	if err := jsonv2.Unmarshal(data, &envelope); err != nil {
-		return nil, imageGenErrorf(CodeFetchFailed, "%s",
-			t.cleanDetail(fmt.Sprintf("generate_image: decode provider response: %v", err)))
+		return nil, providerErrorf(CodeFetchFailed, "%s",
+			cleanProviderText(fmt.Sprintf("generate_image: decode provider response: %v", err), t.key))
 	}
-	if imageErrorPresent(envelope.Error) {
-		detail := t.providerDetail(envelope.Error)
+	if providerErrorPresent(envelope.Error) {
+		detail := providerErrorMessage(envelope.Error, t.key)
 		if detail == "" {
 			detail = "unknown error"
 		}
-		return nil, imageGenErrorf(CodeFetchFailed, "generate_image: provider failed: %s", detail)
+		return nil, providerErrorf(CodeFetchFailed, "generate_image: provider failed: %s", detail)
 	}
 	if len(envelope.Data) == 0 {
-		return nil, imageGenErrorf(CodeFetchFailed, "generate_image: provider returned no images")
+		return nil, providerErrorf(CodeFetchFailed, "generate_image: provider returned no images")
 	}
 	limit := min(len(envelope.Data), requested)
 	out := make([]normalizedImage, 0, limit)
@@ -618,17 +454,17 @@ func (t *imageGenerationTool) decodeImages(data []byte, requested int) ([]normal
 		label := fmt.Sprintf("generated image %d", i+1)
 		if strings.TrimSpace(item.B64JSON) == "" {
 			if item.URL != "" {
-				return nil, imageGenErrorf(CodeFetchFailed,
+				return nil, providerErrorf(CodeFetchFailed,
 					"generate_image: %s has no b64_json (the provider returned a URL; use an endpoint that returns base64 images)", label)
 			}
-			return nil, imageGenErrorf(CodeFetchFailed, "generate_image: %s has no b64_json", label)
+			return nil, providerErrorf(CodeFetchFailed, "generate_image: %s has no b64_json", label)
 		}
 		raw, err := decodeGenerateImageBase64(item.B64JSON)
 		if err != nil {
 			if errors.Is(err, ErrTooLarge) {
-				return nil, imageGenErrorf(CodeTooLarge, "generate_image: %s: %v", label, err)
+				return nil, providerErrorf(CodeTooLarge, "generate_image: %s: %v", label, err)
 			}
-			return nil, imageGenErrorf(CodeFetchFailed, "generate_image: %s: %v", label, err)
+			return nil, providerErrorf(CodeFetchFailed, "generate_image: %s: %v", label, err)
 		}
 		img, err := prepareGeneratedImage(label, raw)
 		if err != nil {
@@ -640,25 +476,7 @@ func (t *imageGenerationTool) decodeImages(data []byte, requested int) ([]normal
 }
 
 func decodeGenerateImageBase64(s string) ([]byte, error) {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "data:") {
-		comma := strings.IndexByte(s, ',')
-		if comma < 0 {
-			return nil, errors.New("malformed data URL")
-		}
-		s = s[comma+1:]
-	}
-	if base64.StdEncoding.DecodedLen(len(s)) > maxImageGenImageBytes {
-		return nil, fmt.Errorf("%w: decoded image exceeds %d bytes", ErrTooLarge, maxImageGenImageBytes)
-	}
-	raw, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		return nil, fmt.Errorf("invalid base64: %w", err)
-	}
-	if len(raw) > maxImageGenImageBytes {
-		return nil, fmt.Errorf("%w: decoded image is %d bytes (limit %d)", ErrTooLarge, len(raw), maxImageGenImageBytes)
-	}
-	return raw, nil
+	return decodeProviderBase64(s, maxImageGenImageBytes, "image")
 }
 
 // prepareGeneratedImage fully validates one provider image and makes it
@@ -678,94 +496,6 @@ func prepareGeneratedImage(label string, raw []byte) (normalizedImage, error) {
 			raw, srcImg.mediaType, srcImg.width, srcImg.height, transformPassthrough)
 	}
 	return normalizeSourceImage(label, raw, srcImg)
-}
-
-// imageErrorPresent reports whether a provider error member carries a value:
-// a missing, null, false, zero, empty-string, empty-array, or empty-object
-// member is not an error.
-func imageErrorPresent(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return false
-	}
-	var value any
-	if err := jsonv2.Unmarshal(trimmed, &value); err != nil {
-		return true
-	}
-	switch v := value.(type) {
-	case nil:
-		return false
-	case bool:
-		return v
-	case string:
-		return strings.TrimSpace(v) != ""
-	case float64:
-		return v != 0
-	case []any:
-		return len(v) > 0
-	case map[string]any:
-		return len(v) > 0
-	default:
-		return true
-	}
-}
-
-// redact removes the configured key from model-visible text.
-func (t *imageGenerationTool) redact(text string) string {
-	if t.key == "" {
-		return text
-	}
-	return strings.ReplaceAll(text, t.key, "[redacted]")
-}
-
-// cleanDetail sanitizes, collapses, redacts, and caps provider text. Redaction
-// runs after sanitization and whitespace collapse so a key split by control
-// characters or newlines cannot reassemble into the secret in the result.
-func (t *imageGenerationTool) cleanDetail(text string) string {
-	text = strings.Join(strings.Fields(sanitizeWebText(text)), " ")
-	text = t.redact(text)
-	return truncateRunes(text, maxImageGenErrorRunes)
-}
-
-// providerDetail extracts, sanitizes, redacts, and caps the provider's error
-// text. The configured key is never returned, even if the provider splits or
-// echoes it.
-func (t *imageGenerationTool) providerDetail(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	return t.cleanDetail(imageProviderErrorText(body))
-}
-
-// imageProviderErrorText prefers the message inside a JSON error object or a
-// top-level detail/message member, falling back to the sanitized body.
-func imageProviderErrorText(body []byte) string {
-	var envelope struct {
-		Error   json.RawMessage `json:"error"`
-		Message string          `json:"message"`
-		Detail  string          `json:"detail"`
-	}
-	if err := jsonv2.Unmarshal(body, &envelope); err != nil {
-		return string(body)
-	}
-	if len(envelope.Error) > 0 {
-		var nested struct {
-			Message string `json:"message"`
-		}
-		if err := jsonv2.Unmarshal(envelope.Error, &nested); err == nil && strings.TrimSpace(nested.Message) != "" {
-			return nested.Message
-		}
-		var asString string
-		if err := jsonv2.Unmarshal(envelope.Error, &asString); err == nil && strings.TrimSpace(asString) != "" {
-			return asString
-		}
-	}
-	for _, candidate := range []string{envelope.Detail, envelope.Message} {
-		if strings.TrimSpace(candidate) != "" {
-			return candidate
-		}
-	}
-	return string(body)
 }
 
 // generateImageDetails is the structured summary recorded beside the paths.
@@ -801,14 +531,14 @@ func (r *Registry) writeGenerateImages(targets []string, images []normalizedImag
 	}
 	for i, img := range images {
 		if i >= len(targets) {
-			return generateImageErrorResult(imageGenErrorf(CodeInternal, "generate_image: more images than output paths"), start)
+			return providerErrorResult(providerErrorf(CodeInternal, "generate_image: more images than output paths"), start)
 		}
 		if err := r.ws.writeAtomic(targets[i], img.Data, 0o644); err != nil {
-			return generateImageErrorResult(fmt.Errorf("write %s: %w", targets[i], err), start)
+			return providerErrorResult(fmt.Errorf("write %s: %w", targets[i], err), start)
 		}
 		var summary imageDetails
 		if err := jsonv2.Unmarshal(img.details, &summary); err != nil {
-			return generateImageErrorResult(imageGenErrorf(CodeInternal, "generate_image: decode image details: %v", err), start)
+			return providerErrorResult(providerErrorf(CodeInternal, "generate_image: decode image details: %v", err), start)
 		}
 		details.Images = append(details.Images, generateImageDetail{
 			Path:            targets[i],
@@ -829,7 +559,7 @@ func (r *Registry) writeGenerateImages(targets []string, images []normalizedImag
 	b.WriteString("Use read_image on a saved path to view it.\n")
 	encoded, err := jsonv2.Marshal(details)
 	if err != nil {
-		return generateImageErrorResult(imageGenErrorf(CodeInternal, "generate_image: encode details: %v", err), start)
+		return providerErrorResult(providerErrorf(CodeInternal, "generate_image: encode details: %v", err), start)
 	}
 	return Result{
 		OK:         true,
@@ -838,18 +568,4 @@ func (r *Registry) writeGenerateImages(targets []string, images []normalizedImag
 		Details:    encoded,
 		DurationMS: time.Since(start).Milliseconds(),
 	}
-}
-
-func generateImageErrorResult(err error, start time.Time) Result {
-	elapsed := time.Since(start).Milliseconds()
-	var ge *generateImageError
-	if errors.As(err, &ge) {
-		res := Failure(ge.code, sanitizeUTF8(ge.msg))
-		res.TimedOut = ge.timedOut
-		res.DurationMS = elapsed
-		return res
-	}
-	res := errorResult(err)
-	res.DurationMS = elapsed
-	return res
 }
