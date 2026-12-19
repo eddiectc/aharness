@@ -62,11 +62,22 @@ type glbPrimitive struct {
 }
 
 type glbAccessor struct {
-	BufferView    *int   `json:"bufferView"`
-	ByteOffset    int    `json:"byteOffset"`
-	ComponentType int    `json:"componentType"`
-	Count         int    `json:"count"`
-	Type          string `json:"type"`
+	BufferView    *int               `json:"bufferView"`
+	ByteOffset    int                `json:"byteOffset"`
+	ComponentType int                `json:"componentType"`
+	Count         int                `json:"count"`
+	Type          string             `json:"type"`
+	Sparse        *glbAccessorSparse `json:"sparse"`
+}
+
+type glbAccessorSparse struct {
+	Count   int                     `json:"count"`
+	Indices *glbSparseBufferViewRef `json:"indices"`
+	Values  *glbSparseBufferViewRef `json:"values"`
+}
+
+type glbSparseBufferViewRef struct {
+	BufferView *int `json:"bufferView"`
 }
 
 type glbBufferView struct {
@@ -198,8 +209,8 @@ func validateGLB(data []byte) error {
 			if err != nil {
 				return fmt.Errorf("buffer %d: %w", i, err)
 			}
-			if got < size {
-				return fmt.Errorf("buffer %d data URI is %d bytes, smaller than the %d-byte buffer", i, got, size)
+			if got != size {
+				return fmt.Errorf("buffer %d data URI is %d bytes, want the %d-byte buffer", i, got, size)
 			}
 		default:
 			return fmt.Errorf("buffer %d references an external URI", i)
@@ -245,6 +256,9 @@ func validateGLB(data []byte) error {
 			return fmt.Errorf("accessor %d has unsupported type %q", i, accessor.Type)
 		}
 		if accessor.BufferView == nil {
+			if err := validateGLBSparse(i, accessor, len(doc.BufferViews)); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := checkGLBIndex("accessor bufferView", *accessor.BufferView, len(doc.BufferViews)); err != nil {
@@ -258,9 +272,18 @@ func validateGLB(data []byte) error {
 			}
 			stride = *view.ByteStride
 		}
-		need := int64(accessor.ByteOffset) + int64(stride)*int64(accessor.Count-1) + int64(componentSize*components)
-		if need > int64(*view.ByteLength) {
+		offset := int64(accessor.ByteOffset)
+		viewLen := int64(*view.ByteLength)
+		element := int64(componentSize * components)
+		if offset > viewLen || viewLen-offset < element {
 			return fmt.Errorf("accessor %d exceeds bufferView %d", i, *accessor.BufferView)
+		}
+		maxCount := (viewLen-offset-element)/int64(stride) + 1
+		if int64(accessor.Count) > maxCount {
+			return fmt.Errorf("accessor %d exceeds bufferView %d", i, *accessor.BufferView)
+		}
+		if err := validateGLBSparse(i, accessor, len(doc.BufferViews)); err != nil {
+			return err
 		}
 	}
 
@@ -368,6 +391,27 @@ func validateGLB(data []byte) error {
 			if err := checkGLBIndex("skin joint", joint, len(doc.Nodes)); err != nil {
 				return fmt.Errorf("skin %d: %w", i, err)
 			}
+		}
+	}
+	return nil
+}
+
+func validateGLBSparse(accessorIndex int, accessor glbAccessor, viewCount int) error {
+	if accessor.Sparse == nil {
+		return nil
+	}
+	for _, ref := range []struct {
+		name string
+		ref  *glbSparseBufferViewRef
+	}{
+		{"sparse indices", accessor.Sparse.Indices},
+		{"sparse values", accessor.Sparse.Values},
+	} {
+		if ref.ref == nil || ref.ref.BufferView == nil {
+			continue
+		}
+		if err := checkGLBIndex(ref.name, *ref.ref.BufferView, viewCount); err != nil {
+			return fmt.Errorf("accessor %d: %w", accessorIndex, err)
 		}
 	}
 	return nil
