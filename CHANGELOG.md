@@ -8,12 +8,21 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
-This is a minor release that adds one builtin tool, `generate_image`, so an
-agent can generate images with a host-configured OpenAI-compatible image
-provider and view them with `read_image` in the same session. It is additive
-at the session schema level: the envelope stays `v=2`. The toolset version is
-now `toolset-v4`; hosts without image configuration keep the same prompt text
-and grant names as `toolset-v3`.
+## [v0.14.0] - 2026-12-19
+
+This is a minor release before `v1.0.0` that adds one builtin tool,
+`generate_image`, so an agent can generate images with a host-configured
+OpenAI-compatible image provider and view them with `read_image` in the same
+session. It is additive at the session schema level: the envelope stays `v=2`.
+The toolset version is now `toolset-v4`; hosts without image configuration
+keep the same prompt text and grant names as `toolset-v3`. `go.mod` is
+unchanged.
+
+The real image-provider smoke is pending: no endpoint or key was available
+when this landed. It covers a `generate_image` call against a hosted or gateway
+images endpoint, the returned file opening with `read_image` in the same
+session, and a draw-fix-redraw iteration. The fake-provider tests cover the
+request shapes, response validation, caps, and failures.
 
 ### Added
 
