@@ -128,6 +128,8 @@ type ImageGenerationConfig struct {
 // Endpoint and Model are required when the configuration is non-nil; Key is
 // optional and sent as a Bearer token when set. The endpoint receives the
 // prompt at <Endpoint>/3d/generations and must return a base64 GLB 2.0 model.
+// The host endpoint or gateway implements this wire shape; no vendor is
+// hardcoded.
 type ModelGenerationConfig struct {
 	// Endpoint is the provider base URL, for example
 	// "https://gateway.example/v1". A trailing slash is removed; userinfo,

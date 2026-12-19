@@ -803,7 +803,17 @@ func TestValidateGLB(t *testing.T) {
 		{"bin larger than buffer padding", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}`, make([]byte, 12)), false},
 		{"external buffer uri", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"model.bin"}]}`, nil), false},
 		{"external image uri", buildGLB(`{"asset":{"version":"2.0"},"images":[{"uri":"tex.png"}]}`, nil), false},
+		{"invalid data uri buffer", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"data:application/octet-stream;base64,!!!"}]}`, nil), false},
+		{"short data uri buffer", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":8,"uri":"data:application/octet-stream;base64,AAAAAA=="}]}`, nil), false},
 		{"data uri buffer", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"data:application/octet-stream;base64,AAAAAA=="}]}`, nil), true},
+		{"image bufferView out of range", buildGLB(`{"asset":{"version":"2.0"},"images":[{"bufferView":0}]}`, nil), false},
+		{"image with no source", buildGLB(`{"asset":{"version":"2.0"},"images":[{}]}`, nil), false},
+		{"primitive accessor out of range", buildGLB(`{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]}`, nil), false},
+		{"accessor exceeds bufferView", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteLength":4}],"accessors":[{"bufferView":0,"componentType":5126,"count":1,"type":"VEC3"}]}`, make([]byte, 4)), false},
+		{"bufferView exceeds buffer", buildGLB(`{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}],"bufferViews":[{"buffer":0,"byteLength":8}]}`, make([]byte, 4)), false},
+		{"unsupported accessor component", buildGLB(`{"asset":{"version":"2.0"},"accessors":[{"componentType":5124,"count":1,"type":"SCALAR"}]}`, nil), false},
+		{"node mesh out of range", buildGLB(`{"asset":{"version":"2.0"},"nodes":[{"mesh":0}]}`, nil), false},
+		{"scene node out of range", buildGLB(`{"asset":{"version":"2.0"},"scenes":[{"nodes":[0]}]}`, nil), false},
 		{"unknown chunk ignored", withChunk(0x12345678, []byte("abcd")), true},
 	}
 	for _, tc := range tests {
