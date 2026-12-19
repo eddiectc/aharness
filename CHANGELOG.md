@@ -8,6 +8,44 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+This is a minor release that adds one builtin tool, `generate_image`, so an
+agent can generate images with a host-configured OpenAI-compatible image
+provider and view them with `read_image` in the same session. It is additive
+at the session schema level: the envelope stays `v=2`. The toolset version is
+now `toolset-v4`; hosts without image configuration keep the same prompt text
+and grant names as `toolset-v3`.
+
+### Added
+
+- Builtin `generate_image` tool (`intent`, `prompt`, `path`, optional
+  `references`, `size`, and `count`). It posts JSON to
+  `<endpoint>/images/generations`, or multipart to `<endpoint>/images/edits`
+  with reference images, requests `response_format: "b64_json"`, and writes
+  the PNG/JPEG output(s) into the workspace. Every output path is contained
+  and validated before the provider call; images within the `read_image`
+  source cap are saved byte for byte and larger outputs are normalized to the
+  `read_image` delivered caps, so the saved path opens with `read_image` in
+  the same session. The result returns workspace-relative path(s) and
+  `details` records dimensions, bytes, SHA-256, and transform. Provider
+  non-2xx is `http_error` with a redacted capped detail, transport/decode
+  failures are `fetch_failed`, timeouts are `timeout` with `timed_out`, and an
+  unconfigured or invalid provider is `unavailable`.
+- `ToolsConfig.ImageGeneration` (`ImageGenerationConfig`: `Endpoint`, `Key`,
+  `Model`, `Timeout`) and `aharness.ToolGenerateImage`. Nil omits
+  `generate_image` from the session grant; a configured provider adds it. The
+  component equivalents are `tools.Options.ImageGenerationURL/Key/Model/Timeout`,
+  `tools.ParseImageGenerationEndpoint`, and
+  `tools.ValidateImageGenerationConfig`.
+- `ToolRequest.Path` is also populated for `generate_image` with its output
+  path.
+
+### Changed
+
+- The toolset version is now `toolset-v4`; `toolset-v3` is frozen for replay
+  and cannot be granted `generate_image`. A host without image configuration
+  sees the same prompt text and grant names as before; only the recorded
+  toolset version advances.
+
 ## [v0.13.0] - 2026-12-17
 
 This is a minor release before `v1.0.0`. It adds

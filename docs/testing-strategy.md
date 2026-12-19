@@ -81,6 +81,10 @@ only for tests.
 - `read_file`, `edit_file`, `search`, and `run_command`: offsets/limits,
   binary/large files, exact-byte replacement, atomic writes, RE2/glob/case
   handling, timeout/process-group kill, output caps and spill files.
+- `read_image` and `generate_image`: image sniffing/caps, the OpenAI-compatible
+  generations and edits requests, output path containment, provider errors and
+  timeouts, key redaction, and viewing a generated file with `read_image` in
+  the same registry.
 - `web_search`: URL validation, SearXNG JSON, dedupe, snippet sanitization,
   timeouts, and absent-configuration results.
 - `web_fetch`: URL/address guard tables, redirects, content types, charset
@@ -124,6 +128,9 @@ providers. No test contacts models.dev or a real provider.
   whose sinks run concurrently under `-race`.
 - Web tools: fake SearXNG and Crawl4AI endpoints; search and fetch result
   pairing; no network beyond `httptest`.
+- Image generation: a fake OpenAI-compatible images endpoint, generated-file
+  read-back through `read_image` in the same session, and the default grant
+  staying unchanged when no image provider is configured.
 - Catalog: fake models.dev server with ETag/TTL/refresh/stale behavior.
 - Cancellation: context deadlines and `Interrupt`/`Cancel` kill the whole
   process group and leave a valid terminal log.
@@ -136,7 +143,8 @@ CI or before a risky change; add seeds for every regression.
 - `model`: SSE decoder, Chat stream, Responses stream, catalog decoder.
 - `session`: v2 JSONL reader and torn-line repair.
 - `agent`: history reconstruction and agent-definition parsing.
-- `tools`: HTML extraction and URL/address policy.
+- `tools`: HTML extraction, URL/address policy, and the `generate_image`
+  provider response decoder.
 
 Fuzz targets must not panic, must keep output valid UTF-8, and must respect the
 documented caps.

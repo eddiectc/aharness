@@ -12,9 +12,9 @@ import (
 	"github.com/eddiectc/aharness/model"
 )
 
-// Version is the current toolset/prompt version. toolset-v3 adds read_image to
-// the frozen v2 set; v0, v1, and v2 stay replayable.
-const Version = "toolset-v3"
+// Version is the current toolset/prompt version. toolset-v4 adds generate_image
+// to the frozen v3 set; v0, v1, v2, and v3 stay replayable.
+const Version = "toolset-v4"
 
 // Code is a stable, model-visible tool result code.
 type Code string
@@ -131,9 +131,10 @@ var (
 // used to spill oversized command output, and an empty WorkDir disables
 // spilling. SearXNGURL is the validated base URL for web_search; an empty value
 // keeps the tool registered but returns an actionable unavailable result.
-// UserAgent identifies the host on outbound web requests, for example
-// "acode/1.2.0". It is required for web_search and web_fetch; a missing value
-// makes those tools return an unavailable result.
+// UserAgent identifies the host on outbound web and provider requests, for
+// example "acode/1.2.0". It is required for web_search, web_fetch, and
+// generate_image; a missing value makes those tools return an unavailable
+// result.
 //
 // WebTimeout bounds one web_fetch request, covering connect, redirects, and
 // body reads; zero selects WebTimeoutDefault. WebFetchProvider selects the
@@ -157,28 +158,43 @@ var (
 // content. The builtin provider enforces the list on every hop; the Crawl4AI
 // provider rejects it.
 //
+// ImageInput reports whether the configured model accepts image input. Nil
+// means unknown, which is the resume/fork default: the tool runs and lets the
+// provider decide. An explicit false makes read_image return unavailable
+// without reading the file.
+//
+// ImageGenerationURL, ImageGenerationKey, ImageGenerationModel, and
+// ImageGenerationTimeout configure the OpenAI-compatible generate_image
+// provider. ImageGenerationURL is the base URL and ImageGenerationModel is
+// required together; an all-empty set leaves the tool unconfigured and it
+// returns unavailable, while an incomplete or invalid set fails closed the
+// same way. ImageGenerationKey is the optional bearer token, kept in memory
+// and never logged. ImageGenerationTimeout bounds one provider request,
+// covering connect, headers, and body reads; zero selects
+// ImageTimeoutDefault and a larger value is clamped to ImageTimeoutMax.
+//
 // Spawning runs delegated `delegate` tasks. A nil value keeps the tool
 // registered and returns an actionable unavailable result.
 type Options struct {
-	TmpDir            string
-	WorkDir           string
-	SearXNGURL        string
-	UserAgent         string
-	WebFetchUserAgent string
-	SearchTimeout     time.Duration
-	WebTimeout        time.Duration
-	WebFetchProvider  string
-	WebFetchURL       string
-	WebFetchKey       string
-	WebAllowedOrigins []string
-	WebClient         *http.Client
-	WebAllowLoopback  bool
-	// ImageInput reports whether the configured model accepts image input. Nil
-	// means unknown, which is the resume/fork default: the tool runs and lets the
-	// provider decide. An explicit false makes read_image return unavailable
-	// without reading the file.
-	ImageInput *bool
-	Spawning   Spawning
+	TmpDir                 string
+	WorkDir                string
+	SearXNGURL             string
+	UserAgent              string
+	WebFetchUserAgent      string
+	SearchTimeout          time.Duration
+	WebTimeout             time.Duration
+	WebFetchProvider       string
+	WebFetchURL            string
+	WebFetchKey            string
+	WebAllowedOrigins      []string
+	WebClient              *http.Client
+	WebAllowLoopback       bool
+	ImageInput             *bool
+	ImageGenerationURL     string
+	ImageGenerationKey     string
+	ImageGenerationModel   string
+	ImageGenerationTimeout time.Duration
+	Spawning               Spawning
 	// MaxTaskBytes bounds one delegated task in bytes. 0 selects the default
 	// of 16 KiB (maxSubagentTaskBytes); a positive value replaces it. A
 	// negative value is a configuration error at facade/engine construction;

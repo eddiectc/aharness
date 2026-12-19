@@ -26,6 +26,7 @@ func TestIsReadOnlyGrant(t *testing.T) {
 		{"mixed read-only", []string{"read_file", "search", "web_search", "web_fetch"}, true},
 		{"edit_file", []string{"read_file", "edit_file"}, false},
 		{"run_command", []string{"run_command"}, false},
+		{"generate_image", []string{"generate_image"}, false},
 		{"todo", []string{"todo"}, false},
 		{"delegate", []string{"delegate"}, false},
 	}

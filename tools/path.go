@@ -6,10 +6,11 @@ import (
 )
 
 // FileArgumentPath returns the absolute lexical target path of a built-in file
-// tool call. It recognizes read_file, read_image, edit_file, and search; search
-// defaults to the workspace root when path is omitted. A relative path is
-// joined to workspace. The result is cleaned but not symlink-resolved: the tool
-// still performs the authoritative containment and symlink checks.
+// tool call. It recognizes read_file, read_image, edit_file, search, and
+// generate_image; search defaults to the workspace root when path is omitted
+// and generate_image reports its output path. A relative path is joined to
+// workspace. The result is cleaned but not symlink-resolved: the tool still
+// performs the authoritative containment and symlink checks.
 //
 // An unrecognized tool, malformed arguments, or a missing or empty path yields
 // "". The helper is for policy input, not argument validation: callers must not
@@ -45,6 +46,12 @@ func FileArgumentPath(workspace, toolName string, args []byte) string {
 		} else {
 			target = *a.Path
 		}
+	case "generate_image":
+		var a generateImageArgs
+		if err := jsonv2.Unmarshal(args, &a); err != nil {
+			return ""
+		}
+		target = a.Path
 	default:
 		return ""
 	}

@@ -172,6 +172,32 @@ func TestConfigValidation(t *testing.T) {
 				}}},
 			wantDetail: "only scheme, host, and port are allowed",
 		},
+		{
+			name: "image generation missing endpoint",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ImageGeneration: &aharness.ImageGenerationConfig{Model: "img"}}},
+			wantDetail: "image generation endpoint is required",
+		},
+		{
+			name: "image generation bad endpoint",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ImageGeneration: &aharness.ImageGenerationConfig{Endpoint: "ftp://example.com", Model: "img"}}},
+			wantDetail: "scheme must be http or https",
+		},
+		{
+			name: "image generation missing model",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ImageGeneration: &aharness.ImageGenerationConfig{Endpoint: "https://example.com/v1"}}},
+			wantDetail: "image generation model is required",
+		},
+		{
+			name: "image generation negative timeout",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{ImageGeneration: &aharness.ImageGenerationConfig{
+					Endpoint: "https://example.com/v1", Model: "img", Timeout: -1,
+				}}},
+			wantDetail: "must not be negative",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

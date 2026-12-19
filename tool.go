@@ -18,15 +18,16 @@ import (
 type ToolName string
 
 const (
-	ToolReadFile   ToolName = "read_file"
-	ToolReadImage  ToolName = "read_image"
-	ToolEditFile   ToolName = "edit_file"
-	ToolSearch     ToolName = "search"
-	ToolRunCommand ToolName = "run_command"
-	ToolWebSearch  ToolName = "web_search"
-	ToolWebFetch   ToolName = "web_fetch"
-	ToolTodo       ToolName = "todo"
-	ToolDelegate   ToolName = "delegate"
+	ToolReadFile      ToolName = "read_file"
+	ToolReadImage     ToolName = "read_image"
+	ToolEditFile      ToolName = "edit_file"
+	ToolSearch        ToolName = "search"
+	ToolRunCommand    ToolName = "run_command"
+	ToolWebSearch     ToolName = "web_search"
+	ToolWebFetch      ToolName = "web_fetch"
+	ToolTodo          ToolName = "todo"
+	ToolDelegate      ToolName = "delegate"
+	ToolGenerateImage ToolName = "generate_image"
 )
 
 // Tool is one caller tool. Name, Description, InputSchema, and Run are
@@ -69,7 +70,7 @@ func ErrorResult(code, message string) ToolResult {
 }
 
 // ToolsConfig selects built-in tools, registers caller tools, and configures
-// the web and delegation tools.
+// the web, image generation, and delegation tools.
 type ToolsConfig struct {
 	// Disable omits built-in tools by name. Unknown, duplicate, or delegate
 	// names are a ConfigError.
@@ -90,8 +91,32 @@ type ToolsConfig struct {
 	// WebFetch configures the web fetch provider. Nil selects the builtin
 	// provider.
 	WebFetch *WebFetchConfig
+	// ImageGeneration configures the generate_image provider. Nil omits
+	// generate_image from the session grant, so a host without image
+	// configuration sees no tool-grant or prompt change.
+	ImageGeneration *ImageGenerationConfig
 	// Delegation enables the delegate tool. Nil disables it.
 	Delegation *DelegationConfig
+}
+
+// ImageGenerationConfig configures the OpenAI-compatible image provider used
+// by generate_image. Endpoint and Model are required when the configuration is
+// non-nil; Key is optional and sent as a Bearer token when set. The endpoint
+// receives the prompt at <Endpoint>/images/generations, or /images/edits when
+// reference images are supplied, and must return base64 image data.
+type ImageGenerationConfig struct {
+	// Endpoint is the provider base URL, for example
+	// "https://api.openai.com/v1" or a gateway URL. A trailing slash is
+	// removed; userinfo, query, and fragment are rejected.
+	Endpoint string
+	// Key is the optional bearer token. Empty omits Authorization; it is never
+	// recorded or logged.
+	Key string
+	// Model is the provider image model identifier.
+	Model string
+	// Timeout bounds one provider request. Zero selects the default (120s);
+	// larger values are clamped to 600s; a negative value is a ConfigError.
+	Timeout time.Duration
 }
 
 // WebSearchConfig configures the SearXNG endpoint.
@@ -138,9 +163,9 @@ type ToolRequest struct {
 	Session string
 	Agent   string
 	// Path is the absolute, lexically cleaned target of a built-in file tool:
-	// read_file, read_image, edit_file, or search. It is resolved against the
-	// workspace and search defaults to the workspace root when its path is
-	// omitted. Path is
+	// read_file, read_image, edit_file, search, or generate_image. It is
+	// resolved against the workspace and search defaults to the workspace root
+	// when its path is omitted; generate_image reports its output path. Path is
 	// empty for every other tool and when the arguments do not carry a usable
 	// path. It is not symlink-resolved, and run_command has no Path because its
 	// writes are not constrained by its cwd. The tools still perform their own
@@ -167,13 +192,17 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 		return nil, publicError(err)
 	}
 	// selected preserves declaration order. delegate is included only when
-	// delegation is configured.
+	// delegation is configured; generate_image only when an image provider is.
 	selected := make([]string, 0, len(builtinSchemas))
 	known := make(map[ToolName]bool, len(builtinSchemas))
+	imageGeneration := cfg != nil && cfg.ImageGeneration != nil
 	for _, schema := range builtinSchemas {
 		name := ToolName(schema.Name)
 		known[name] = true
 		if name == ToolDelegate && !delegation {
+			continue
+		}
+		if name == ToolGenerateImage && !imageGeneration {
 			continue
 		}
 		selected = append(selected, schema.Name)
@@ -281,6 +310,23 @@ func resolveToolSetup(cfg *ToolsConfig, userAgent string, delegation bool) (*too
 	setup.options.WebTimeout = 0
 	if cfg != nil && cfg.WebFetch != nil {
 		setup.options.WebTimeout = cfg.WebFetch.Timeout
+	}
+	if cfg != nil && cfg.ImageGeneration != nil {
+		ig := cfg.ImageGeneration
+		endpoint, err := tools.ParseImageGenerationEndpoint(ig.Endpoint)
+		if err != nil {
+			return nil, &ConfigError{Field: "Tools.ImageGeneration.Endpoint", Value: ig.Endpoint, Detail: err.Error()}
+		}
+		if err := tools.ValidateImageGenerationConfig(endpoint, ig.Key, ig.Model); err != nil {
+			return nil, &ConfigError{Field: "Tools.ImageGeneration", Detail: err.Error()}
+		}
+		if ig.Timeout < 0 {
+			return nil, &ConfigError{Field: "Tools.ImageGeneration.Timeout", Detail: "must not be negative"}
+		}
+		setup.options.ImageGenerationURL = endpoint
+		setup.options.ImageGenerationKey = ig.Key
+		setup.options.ImageGenerationModel = ig.Model
+		setup.options.ImageGenerationTimeout = ig.Timeout
 	}
 	if cfg != nil && cfg.Delegation != nil {
 		setup.options.MaxTaskBytes = cfg.Delegation.MaxTaskBytes

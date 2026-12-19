@@ -16,15 +16,15 @@ session requires a usable model in `ModelSpec`; there is no hardcoded default mo
 
 The harness opens network connections only through the dialect adapters, the
 catalog source, the configured SearXNG instance, the builtin `web_fetch`
-client, and the operator-configured `web_fetch` provider endpoint.
-`web_search` contacts only the operator-configured base URL; it never fetches a
-model-supplied URL. `web_fetch` contacts the model-supplied URL through the
-builtin client, whose dial-time address guard refuses private, loopback,
-link-local, metadata, and other special-purpose addresses; with a non-builtin
-provider it contacts only the operator endpoint and moves target egress there.
-`run_command` may use whatever network the host allows. Provider-specific
-request and response shapes stay behind `model.OpenAIChat` and
-`model.OpenAIResponses`.
+client, the operator-configured `web_fetch` endpoint, and the
+operator-configured `generate_image` endpoint. `web_search` contacts only the
+operator-configured base URL; it never fetches a model-supplied URL. `web_fetch`
+contacts the model-supplied URL through the builtin client, whose dial-time
+address guard refuses private, loopback, link-local, metadata, and other
+special-purpose addresses; with a non-builtin provider it contacts only the
+operator endpoint and moves target egress there. `run_command` may use
+whatever network the host allows. Provider-specific request and response
+shapes stay behind `model.OpenAIChat` and `model.OpenAIResponses`.
 The host supplies the provider token when it constructs the adapter. The token
 is optional: when set, the selected adapter sends it as a Bearer token; when
 unset or empty, it omits `Authorization`, which supports local no-auth endpoints

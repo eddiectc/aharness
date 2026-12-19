@@ -28,8 +28,8 @@ type customTool struct {
 }
 
 // Registry is the validated tool dispatcher. It owns the workspace, the
-// harness-owned command environment, the search backend, the web fetch
-// provider configuration, and the per-run todo list.
+// harness-owned command environment, the search backend, the web fetch and
+// image generation provider configurations, and the per-run todo list.
 type Registry struct {
 	ws          *Workspace
 	opts        Options
@@ -38,22 +38,30 @@ type Registry struct {
 	customOrder []string
 	search      *searchClient
 	web         *webFetchTool
+	imageGen    *imageGenerationTool
 	todos       todoState
 	grant       []string
 }
 
 // NewRegistry constructs the tool registry for one workspace.
 func NewRegistry(ws *Workspace, opts Options) *Registry {
-	r := &Registry{ws: ws, opts: opts, search: newSearchClient(opts), web: newWebFetchTool(opts)}
+	r := &Registry{
+		ws:       ws,
+		opts:     opts,
+		search:   newSearchClient(opts),
+		web:      newWebFetchTool(opts),
+		imageGen: newImageGenerationTool(opts),
+	}
 	r.fs = map[string]toolFunc{
-		"read_file":   r.executeRead,
-		"read_image":  r.executeReadImage,
-		"edit_file":   r.executeEdit,
-		"search":      r.executeSearch,
-		"run_command": r.executeRunCommand,
-		"web_search":  r.executeWebSearch,
-		"web_fetch":   r.executeWebFetch,
-		"todo":        r.executeTodo,
+		"read_file":      r.executeRead,
+		"read_image":     r.executeReadImage,
+		"edit_file":      r.executeEdit,
+		"search":         r.executeSearch,
+		"run_command":    r.executeRunCommand,
+		"web_search":     r.executeWebSearch,
+		"web_fetch":      r.executeWebFetch,
+		"todo":           r.executeTodo,
+		"generate_image": r.executeGenerateImage,
 	}
 	return r
 }

@@ -17,6 +17,8 @@ func TestFileArgumentPath(t *testing.T) {
 		{name: "read absolute", tool: "read_file", args: `{"path":"/tmp/a.txt"}`, want: "/tmp/a.txt"},
 		{name: "read cleaned", tool: "read_file", args: `{"path":"notes/../a.txt"}`, want: filepath.Join(workspace, "a.txt")},
 		{name: "edit escaping", tool: "edit_file", args: `{"path":"../outside.txt"}`, want: filepath.Join(workspace, "..", "outside.txt")},
+		{name: "generate_image relative", tool: "generate_image", args: `{"prompt":"x","path":"art/hero.png"}`, want: filepath.Join(workspace, "art", "hero.png")},
+		{name: "generate_image missing", tool: "generate_image", args: `{"prompt":"x"}`, want: ""},
 		{name: "search default", tool: "search", args: `{"pattern":"x"}`, want: workspace},
 		{name: "search relative", tool: "search", args: `{"pattern":"x","path":"sub"}`, want: filepath.Join(workspace, "sub")},
 		{name: "search empty", tool: "search", args: `{"pattern":"x","path":""}`, want: ""},
