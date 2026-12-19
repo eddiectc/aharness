@@ -286,6 +286,10 @@ func openAgent(ctx context.Context, cfg Config, mode engine.Mode, sessionID stri
 		_ = host.Close()
 		return nil, fmt.Errorf("%w: session records no tool grant, which includes delegate; supply Tools.Delegation or Fork with an explicit Tools value", ErrToolMismatch)
 	}
+	if mode != engine.ModeNew && grantHasTool(host.Spec().Grant, host.Spec().ToolsetVersion, string(ToolGenerateImage)) && !imageGenerationConfigured(cfg.Tools) {
+		_ = host.Close()
+		return nil, fmt.Errorf("%w: session grants generate_image, which needs Tools.ImageGeneration; supply it or Fork with an explicit Tools value", ErrToolMismatch)
+	}
 	effective := modelCfg
 	if effective.Spec.ID == "" {
 		resolved := host.Spec()
@@ -313,17 +317,37 @@ func delegationConfigured(cfg *ToolsConfig) bool {
 	return cfg != nil && cfg.Delegation != nil
 }
 
+func imageGenerationConfigured(cfg *ToolsConfig) bool {
+	return cfg != nil && cfg.ImageGeneration != nil
+}
+
 func toolsetHasDelegate(version string) bool {
+	return toolsetHasTool(version, string(ToolDelegate))
+}
+
+func toolsetHasTool(version, name string) bool {
 	schemas, err := tools.SchemasFor(version)
 	if err != nil {
 		return false
 	}
 	for _, schema := range schemas {
-		if schema.Name == string(ToolDelegate) {
+		if schema.Name == name {
 			return true
 		}
 	}
 	return false
+}
+
+// grantHasTool reports whether a recorded grant includes name. A nil grant
+// means every tool of the recorded version.
+func grantHasTool(grant []string, version, name string) bool {
+	if !toolsetHasTool(version, name) {
+		return false
+	}
+	if grant == nil {
+		return true
+	}
+	return slices.Contains(grant, name)
 }
 
 func promptAgents(cfg *ToolsConfig) []agent.AgentInfo {

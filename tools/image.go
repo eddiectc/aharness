@@ -133,11 +133,19 @@ type normalizedImage struct {
 	details   json.RawMessage
 }
 
-// normalizeImageBytes sniffs, decodes, and bounds one image. The extension is
-// never trusted: the media type comes from the bytes. label names the source in
-// the error, and textHint is appended when the bytes look like text, which is
-// how read_image points at read_file.
-func normalizeImageBytes(label string, src []byte, textHint string) (normalizedImage, error) {
+// sourceImage is one sniffed, bounded, fully decoded image source.
+type sourceImage struct {
+	mediaType string
+	width     int
+	height    int
+	decoded   stdimage.Image
+}
+
+// decodeImageSource sniffs, bounds, and fully decodes one image. The extension
+// is never trusted: the media type comes from the bytes. label names the
+// source in the error, and textHint is appended when the bytes look like text,
+// which is how read_image points at read_file.
+func decodeImageSource(label string, src []byte, textHint string) (sourceImage, error) {
 	sniffLen := min(len(src), 512)
 	sniff := http.DetectContentType(src[:sniffLen])
 	var mediaType string
@@ -149,19 +157,19 @@ func normalizeImageBytes(label string, src []byte, textHint string) (normalizedI
 		if strings.HasPrefix(sniff, "text/") {
 			hint = textHint
 		}
-		return normalizedImage{}, fmt.Errorf("%w: %s is %s; supported formats are PNG, JPEG, and GIF%s",
+		return sourceImage{}, fmt.Errorf("%w: %s is %s; supported formats are PNG, JPEG, and GIF%s",
 			ErrInvalidImage, label, displayMediaType(sniff), hint)
 	}
 
 	cfg, _, err := stdimage.DecodeConfig(bytes.NewReader(src))
 	if err != nil {
-		return normalizedImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
+		return sourceImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {
-		return normalizedImage{}, fmt.Errorf("%w: %s has no dimensions", ErrInvalidImage, label)
+		return sourceImage{}, fmt.Errorf("%w: %s has no dimensions", ErrInvalidImage, label)
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > maxImageSourcePixels {
-		return normalizedImage{}, fmt.Errorf("%w: %s is %dx%d (%d pixels, limit %d)",
+		return sourceImage{}, fmt.Errorf("%w: %s is %dx%d (%d pixels, limit %d)",
 			ErrTooLarge, label, cfg.Width, cfg.Height, int64(cfg.Width)*int64(cfg.Height), maxImageSourcePixels)
 	}
 
@@ -169,17 +177,33 @@ func normalizeImageBytes(label string, src []byte, textHint string) (normalizedI
 	// payloads a full decoder rejects, which the provider would refuse.
 	decoded, _, err := stdimage.Decode(bytes.NewReader(src))
 	if err != nil {
-		return normalizedImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
+		return sourceImage{}, fmt.Errorf("%w: %s: %w", ErrInvalidImage, label, err)
 	}
+	return sourceImage{mediaType: mediaType, width: cfg.Width, height: cfg.Height, decoded: decoded}, nil
+}
 
+// normalizeImageBytes sniffs, decodes, and bounds one image for the model.
+func normalizeImageBytes(label string, src []byte, textHint string) (normalizedImage, error) {
+	srcImg, err := decodeImageSource(label, src, textHint)
+	if err != nil {
+		return normalizedImage{}, err
+	}
+	return normalizeSourceImage(label, src, srcImg)
+}
+
+// normalizeSourceImage applies the delivered caps to an already decoded
+// source.
+func normalizeSourceImage(label string, src []byte, srcImg sourceImage) (normalizedImage, error) {
+	mediaType, width, height := srcImg.mediaType, srcImg.width, srcImg.height
 	// A source that already fits every delivered limit is forwarded byte for
 	// byte, so a screenshot is not recompressed for nothing.
 	if (mediaType == model.MediaTypePNG || mediaType == model.MediaTypeJPEG) &&
-		cfg.Width <= maxImageEdge && cfg.Height <= maxImageEdge &&
-		int64(cfg.Width)*int64(cfg.Height) <= maxImagePixels && len(src) <= MaxImageBytes {
-		return newNormalizedImage(label, mediaType, cfg.Width, cfg.Height, len(src), src, mediaType, cfg.Width, cfg.Height, transformPassthrough)
+		width <= maxImageEdge && height <= maxImageEdge &&
+		int64(width)*int64(height) <= maxImagePixels && len(src) <= MaxImageBytes {
+		return newNormalizedImage(label, mediaType, width, height, len(src), src, mediaType, width, height, transformPassthrough)
 	}
 
+	decoded := srcImg.decoded
 	w, h := fitImage(decoded.Bounds().Dx(), decoded.Bounds().Dy())
 	transform := transformRecompressed
 	if w != decoded.Bounds().Dx() || h != decoded.Bounds().Dy() {
@@ -196,7 +220,7 @@ func normalizeImageBytes(label string, src []byte, textHint string) (normalizedI
 				return normalizedImage{}, fmt.Errorf("encode %s: %w", label, err)
 			}
 			if buf.Len() <= MaxImageBytes {
-				return newNormalizedImage(label, mediaType, cfg.Width, cfg.Height, len(src),
+				return newNormalizedImage(label, mediaType, width, height, len(src),
 					buf.Bytes(), model.MediaTypeJPEG, w, h, transform)
 			}
 		}

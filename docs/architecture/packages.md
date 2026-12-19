@@ -11,7 +11,7 @@ normative for §3.1, §3.2, and §3.3 except §3.2.1.
 | `agent/` | Runner, run lifecycle, turn execution, stop policy, retry policy, display events, history reconstruction, operation interrupts, state reconstruction, repeated-failure detection, projection/compaction, agent definitions and prompt templates, the subagent spawner, tool policy, and custom-tool projection. |
 | `engine/` | Host-agnostic composition layer: new/resume/fork resolution, workspace/state/work-dir setup, `session_start` recording, fork contract overrides, per-run registry/spawner/runner wiring, and lock-free session inspection/listing. |
 | `model/` | Canonical types; Chat Completions and Responses adapters; buffered and SSE transport; shared HTTP plumbing; typed transport errors; models.dev catalog discovery, cache, and SDK-to-dialect mapping. |
-| `tools/` | Registry, argument validation, result shape, workspace containment policy, the seven workspace/web tools, and the `delegate` spawn interface. |
+| `tools/` | Registry, argument validation, result shape, workspace containment policy, the workspace, web, and image tools, and the `delegate` spawn interface. |
 | `session/` | Event envelope, v2 JSONL store, locking, torn-line repair, fork copy, replay-ready reader. |
 
 The root facade and the five component packages are the SDK. The root is the
@@ -92,6 +92,7 @@ tools/
   root.go        # os.Root wrapper and path policy
   read.go
   image.go       # read_image: sanitizing decode, downscale, JPEG quality ladder
+  generate_image.go # generate_image: provider client, path policy, output normalization
   edit.go
   search.go
   web_search.go  # SearXNG JSON client, base-URL validation, dedupe, sanitization
@@ -109,7 +110,7 @@ tools/
   command_unix.go
   todo.go       # per-run checklist state and validation
   delegate.go   # delegate arguments, spawn interface, report caps and marking
-  schemas.go    # frozen v0/v1 sets and the current v2 set
+  schemas.go    # frozen v0-v3 sets and the current v4 set
   output.go
 session/
   event.go       # v2 envelope and event types
@@ -141,6 +142,7 @@ name, not assume the facade's shape:
 | Prompt tag | `Config.PromptTag` | `engine.Spec.PromptTag` ↔ `agent.Config.PromptTag` ↔ recorded `session_start.prompt_tag`; optional, at most 64 printable ASCII bytes matching `[A-Za-z0-9._:/-]+`, never a replay key |
 | Prompt append | `Config.Instructions` | `engine.Spec.AppendPrompt` ↔ `agent.Config.AppendedPrompt` ↔ recorded `session_start.appended_prompt`; provenance only, never a replay key, carried to fresh children; the `agent` layer never appends the text |
 | Root tool offer | `ToolsConfig.RootGrant` | `engine.Spec.RootGrant` ↔ recorded `session_start.root_tools` |
+| Image generation provider | `ToolsConfig.ImageGeneration` (`ImageGenerationConfig`) | `engine.Spec.ToolOptions` ↔ `tools.Options` (`ImageGenerationURL`, `ImageGenerationKey`, `ImageGenerationModel`, `ImageGenerationTimeout`) |
 | Agent name | `Config.AgentName` | `engine.Spec.Agent` ↔ `agent.Config.Agent` |
 | Delegated task cap | `DelegationConfig.MaxTaskBytes` | `engine.Spec.ToolOptions.MaxTaskBytes` ↔ `tools.Options.MaxTaskBytes`; 0 keeps the 16 KiB default, a negative value is a `ConfigError`, never recorded |
 
@@ -195,7 +197,10 @@ is the contract for hosts that mix levels today.
   carries the parent tool-call ID (recorded as a child's `parent_call_id`), the
   parent turn, and the parent's cumulative usage. `NormalizeImage` applies the
   `read_image` sniffing, source caps, downscale, and delivered cap to caller
-  bytes, and `MaxImageBytes` is that delivered cap. The package exports sentinel
+  bytes, and `MaxImageBytes` is that delivered cap. The `generate_image`
+  provider is configured through `tools.Options` and its endpoint and
+  credential fields are validated by `ParseImageGenerationEndpoint` and
+  `ValidateImageGenerationConfig`. The package exports sentinel
   errors for caller decisions: `ErrOutsideWorkspace`, `ErrGitProtected`,
   `ErrEditAmbiguous`, `ErrEditNotFound`, `ErrBinaryFile`, `ErrInvalidImage`,
   `ErrNoImageSupport`, and `ErrTooLarge`.
