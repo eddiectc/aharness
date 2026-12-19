@@ -681,17 +681,33 @@ func prepareGeneratedImage(label string, raw []byte) (normalizedImage, error) {
 }
 
 // imageErrorPresent reports whether a provider error member carries a value:
-// a missing, null, or empty-string member is not an error.
+// a missing, null, false, zero, empty-string, empty-array, or empty-object
+// member is not an error.
 func imageErrorPresent(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+	if len(trimmed) == 0 {
 		return false
 	}
-	var value string
-	if err := jsonv2.Unmarshal(trimmed, &value); err == nil {
-		return strings.TrimSpace(value) != ""
+	var value any
+	if err := jsonv2.Unmarshal(trimmed, &value); err != nil {
+		return true
 	}
-	return true
+	switch v := value.(type) {
+	case nil:
+		return false
+	case bool:
+		return v
+	case string:
+		return strings.TrimSpace(v) != ""
+	case float64:
+		return v != 0
+	case []any:
+		return len(v) > 0
+	case map[string]any:
+		return len(v) > 0
+	default:
+		return true
+	}
 }
 
 // redact removes the configured key from model-visible text.
