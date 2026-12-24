@@ -8,6 +8,22 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.16.0] - 2026-12-24
+
+This is a minor release before `v1.0.0` that raises the `delegate` fan-out
+from four child agents to eight in one call and adds
+`DelegationConfig.MaxConcurrentChildren` (`0` selects the default of 8; a
+configured `4` keeps the previous cap). It is additive at the session schema
+level: the envelope stays `v=2`. The toolset version is now `toolset-v6`;
+`toolset-v0` through `toolset-v5` stay frozen for replay. `go.mod` is
+unchanged.
+
+Completed eight-task fan-outs with realistic intents and model IDs fit at the
+raised 8 KiB `details` cap. An all-failed call can still exceed it - failure
+messages are capped at 1 KiB per task, so eight near-cap messages plus
+per-task fields return `details_too_large`, as a four-task call could at
+4 KiB. No provider wire format changed, so no real-provider smoke applies.
+
 ### Added
 
 - `DelegationConfig.MaxConcurrentChildren` bounds how many children one
