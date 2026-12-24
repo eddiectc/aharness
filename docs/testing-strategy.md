@@ -90,8 +90,8 @@ only for tests.
   timeouts, and absent-configuration results.
 - `web_fetch`: URL/address guard tables, redirects, content types, charset
   handling, extraction, paging, caps, and Crawl4AI provider mapping.
-- `todo` and `delegate`: argument rules, restoration, report caps, hostile
-  text marking, and child definitions.
+- `todo` and `delegate`: argument rules, restoration, versioned task caps and
+  concurrency, report caps, hostile text marking, and child definitions.
 
 ### `session`
 

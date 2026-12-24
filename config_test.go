@@ -148,6 +148,14 @@ func TestConfigValidation(t *testing.T) {
 			wantDetail: "must not be negative",
 		},
 		{
+			name: "negative delegation concurrency",
+			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
+				Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{MaxConcurrentChildren: -1, Agents: []aharness.AgentDefinition{{
+					Name: "a", Description: "d", Prompt: "p", Tools: []aharness.ToolName{aharness.ToolReadFile},
+				}}}}},
+			wantDetail: "must not be negative",
+		},
+		{
 			name: "delegation delegate",
 			cfg: aharness.Config{Workspace: t.TempDir(), StateDir: t.TempDir(), UserAgent: "test", Model: model,
 				Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{Agents: []aharness.AgentDefinition{{

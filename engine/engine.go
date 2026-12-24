@@ -121,6 +121,10 @@ type Spec struct {
 	// MaxSubagents is the public convention: 0 selects the default of 8 and -1
 	// means unlimited. Other negative values are invalid.
 	MaxSubagents int
+	// MaxConcurrentChildren bounds how many tasks one concurrent delegate call
+	// runs at once. 0 selects the default of 8; a positive value replaces it;
+	// a negative value is invalid.
+	MaxConcurrentChildren int
 
 	SystemPrompt    string
 	SystemPromptSet bool

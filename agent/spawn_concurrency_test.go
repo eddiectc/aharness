@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -113,6 +114,97 @@ func TestSpawnerRunsReadOnlyTasksConcurrently(t *testing.T) {
 		displayMu.Unlock()
 		if gotDisplayMax != 1 {
 			t.Fatalf("display callbacks in flight = %d, want serialized", gotDisplayMax)
+		}
+	})
+}
+
+func TestSpawnerRunsEightReadOnlyTasksConcurrently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSpawnFixture(t, testConfig())
+		rec := &concurrencyRecorder{}
+		barrier := make(chan struct{})
+		f.spawner.opts.NewCompleter = func(model.Dialect, string, string) model.Completer {
+			return &recorderCompleter{rec: rec, barrier: barrier, text: "report"}
+		}
+		specs := make([]tools.SubagentSpec, 8)
+		for i := range specs {
+			specs[i] = tools.SubagentSpec{Agent: "explore", Task: fmt.Sprintf("job %d", i+1)}
+		}
+		done := make(chan tools.SpawnResult, 1)
+		go func() {
+			done <- f.spawner.Spawn(t.Context(), tools.Call{ID: "call-1"}, specs)
+		}()
+		synctest.Wait()
+		if started := rec.startedCount(); started != 8 {
+			close(barrier)
+			t.Fatalf("children in flight = %d, want 8 before any completes", started)
+		}
+		select {
+		case <-done:
+			close(barrier)
+			t.Fatal("Spawn returned before its children finished")
+		default:
+		}
+		close(barrier)
+		synctest.Wait()
+		outcome := <-done
+		if outcome.Execution != tools.ExecutionConcurrent {
+			t.Fatalf("execution = %q, reason %q, want concurrent", outcome.Execution, outcome.ExecutionReason)
+		}
+		if len(outcome.Reports) != 8 {
+			t.Fatalf("reports = %d, want 8", len(outcome.Reports))
+		}
+		for i, report := range outcome.Reports {
+			wantIntent := fmt.Sprintf("job %d", i+1)
+			if report.Status != tools.SubagentCompleted || report.Text != "report" || report.Intent != wantIntent {
+				t.Fatalf("report %d = %+v, want a completed report for %q", i, report, wantIntent)
+			}
+		}
+		if maxActive := rec.maxConcurrent(); maxActive != 8 {
+			t.Fatalf("overlapping completions = %d, want 8", maxActive)
+		}
+	})
+}
+
+func TestSpawnerMaxConcurrentChildrenCapsFanOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newSpawnFixture(t, testConfig())
+		f.spawner.opts.MaxConcurrentChildren = 4
+		rec := &concurrencyRecorder{}
+		gate := make(chan struct{})
+		f.spawner.opts.NewCompleter = func(model.Dialect, string, string) model.Completer {
+			return &recorderCompleter{rec: rec, barrier: gate, text: "report"}
+		}
+		specs := make([]tools.SubagentSpec, 6)
+		for i := range specs {
+			specs[i] = tools.SubagentSpec{Agent: "explore", Task: fmt.Sprintf("job %d", i+1)}
+		}
+		done := make(chan tools.SpawnResult, 1)
+		go func() {
+			done <- f.spawner.Spawn(t.Context(), tools.Call{ID: "call-1"}, specs)
+		}()
+		synctest.Wait()
+		if started := rec.startedCount(); started != 4 {
+			close(gate)
+			t.Fatalf("children in flight = %d, want the configured cap of 4", started)
+		}
+		close(gate)
+		synctest.Wait()
+		outcome := <-done
+		if outcome.Execution != tools.ExecutionConcurrent {
+			t.Fatalf("execution = %q, reason %q, want concurrent", outcome.Execution, outcome.ExecutionReason)
+		}
+		if len(outcome.Reports) != 6 {
+			t.Fatalf("reports = %d, want 6", len(outcome.Reports))
+		}
+		for i, report := range outcome.Reports {
+			wantIntent := fmt.Sprintf("job %d", i+1)
+			if report.Status != tools.SubagentCompleted || report.Intent != wantIntent {
+				t.Fatalf("report %d = %+v, want a completed report for %q", i, report, wantIntent)
+			}
+		}
+		if maxActive := rec.maxConcurrent(); maxActive != 4 {
+			t.Fatalf("overlapping completions = %d, want the configured 4", maxActive)
 		}
 	})
 }

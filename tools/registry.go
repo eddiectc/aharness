@@ -43,6 +43,9 @@ type Registry struct {
 	modelGen    *modelGenerationTool
 	todos       todoState
 	grant       []string
+	// toolsetVersion selects the recorded toolset's versioned tool behavior.
+	// Empty selects the current toolset.
+	toolsetVersion string
 }
 
 // NewRegistry constructs the tool registry for one workspace.
@@ -101,6 +104,15 @@ func cloneOptionalBool(v *bool) *bool {
 // Execute rejects a call to a tool the grant omits without running it.
 func (r *Registry) SetGrant(names []string) {
 	r.grant = cloneNames(names)
+}
+
+// SetToolsetVersion records the toolset version whose declarations govern
+// this registry: Schemas returns that version's declarations and the delegate
+// task limit follows its delegate schema (four for toolset-v2 through
+// toolset-v5, eight for the current toolset). Empty means the current toolset;
+// an unknown version keeps the current declarations and the legacy limit.
+func (r *Registry) SetToolsetVersion(version string) {
+	r.toolsetVersion = version
 }
 
 // cloneNames preserves the nil/non-nil distinction: nil means every tool, an
@@ -221,10 +233,16 @@ func (r *Registry) CustomSchemas() []model.ToolSchema {
 	return out
 }
 
-// Schemas returns a copy of the current tool declarations (built-ins followed
-// by registered custom tools), narrowed to the recorded grant when one is set.
+// Schemas returns a copy of the registry toolset's declarations (the current
+// toolset when no version is set), followed by registered custom tools and
+// narrowed to the recorded grant when one is set.
 func (r *Registry) Schemas() []model.ToolSchema {
 	schemas := Schemas()
+	if r.toolsetVersion != "" {
+		if versioned, err := SchemasFor(r.toolsetVersion); err == nil {
+			schemas = versioned
+		}
+	}
 	schemas = append(schemas, r.CustomSchemas()...)
 	if r.grant == nil {
 		return schemas

@@ -250,6 +250,7 @@ func openAgent(ctx context.Context, cfg Config, mode engine.Mode, sessionID stri
 	if cfg.Tools != nil && cfg.Tools.Delegation != nil {
 		espec.Definitions = internalDefinitions(cfg.Tools.Delegation)
 		espec.MaxSubagents = cfg.Tools.Delegation.MaxSubagents
+		espec.MaxConcurrentChildren = cfg.Tools.Delegation.MaxConcurrentChildren
 	}
 	if modelCfg.Spec.ID != "" {
 		limits, err := mergeLimits(modelCfg.Spec, cfg.Limits)
@@ -597,6 +598,9 @@ func validateDelegationDefinitions(cfg *DelegationConfig, enabled map[ToolName]b
 	}
 	if cfg.MaxSubagents < -1 {
 		return &ConfigError{Field: "Tools.Delegation.MaxSubagents", Detail: "must be -1 or greater"}
+	}
+	if cfg.MaxConcurrentChildren < 0 {
+		return &ConfigError{Field: "Tools.Delegation.MaxConcurrentChildren", Detail: "must not be negative"}
 	}
 	if cfg.MaxTaskBytes < 0 {
 		return &ConfigError{Field: "Tools.Delegation.MaxTaskBytes", Detail: "must not be negative"}

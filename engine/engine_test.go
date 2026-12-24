@@ -43,6 +43,16 @@ func baseSpec(t *testing.T, mode Mode) Spec {
 	}
 }
 
+func TestOpenRejectsNegativeMaxConcurrentChildren(t *testing.T) {
+	spec := baseSpec(t, ModeNew)
+	spec.MaxConcurrentChildren = -1
+	if _, err := Open(context.Background(), spec); err == nil {
+		t.Fatal("Open accepted a negative MaxConcurrentChildren")
+	} else if !strings.Contains(err.Error(), "MaxConcurrentChildren") {
+		t.Fatalf("error = %v, want it to name MaxConcurrentChildren", err)
+	}
+}
+
 func TestOpenNewPreservesEmptyAndNilGrants(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -1123,6 +1133,100 @@ func (m *sizedDelegateModel) Complete(context.Context, model.Request) (model.Res
 		FinishReason: model.FinishToolCalls,
 		Usage:        usage,
 	}, nil
+}
+
+// taskCountDelegateModel calls delegate once with a fixed task count, then
+// answers.
+type taskCountDelegateModel struct {
+	mu    sync.Mutex
+	calls int
+	tasks int
+}
+
+func (m *taskCountDelegateModel) Complete(context.Context, model.Request) (model.Response, error) {
+	m.mu.Lock()
+	m.calls++
+	call := m.calls
+	m.mu.Unlock()
+	usage := model.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}
+	if call > 1 {
+		return model.Response{Text: "parent done", FinishReason: model.FinishStop, Usage: usage}, nil
+	}
+	tasks := make([]map[string]string, m.tasks)
+	for i := range tasks {
+		tasks[i] = map[string]string{"agent": "reader", "task": "read it"}
+	}
+	args, _ := json.Marshal(map[string]any{"intent": "look", "tasks": tasks})
+	return model.Response{
+		ToolCalls: []model.ToolCall{{
+			ID:        "delegate-1",
+			Name:      "delegate",
+			Arguments: args,
+		}},
+		FinishReason: model.FinishToolCalls,
+		Usage:        usage,
+	}, nil
+}
+
+// TestBuildRunnerDelegateCapFollowsRecordedToolset pins the engine seam: the
+// registry enforces the task cap of the recorded toolset version.
+func TestBuildRunnerDelegateCapFollowsRecordedToolset(t *testing.T) {
+	tests := []struct {
+		name         string
+		version      string
+		tasks        int
+		wantChildren int
+	}{
+		{name: "toolset-v5 admits four", version: "toolset-v5", tasks: 4, wantChildren: 4},
+		{name: "toolset-v5 rejects five", version: "toolset-v5", tasks: 5, wantChildren: 0},
+		{name: "current admits eight", version: tools.Version, tasks: 8, wantChildren: 8},
+		{name: "current rejects nine", version: tools.Version, tasks: 9, wantChildren: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := baseSpec(t, ModeNew)
+			spec.ToolsetVersion = tc.version
+			spec.Grant = []string{"delegate", "read_file"}
+			spec.Definitions = []agent.AgentDefinition{{
+				Name:        "reader",
+				Description: "Test-only reader.",
+				Prompt:      "Read the assigned input.\n",
+				Tools:       []string{"read_file"},
+			}}
+			var mu sync.Mutex
+			children := 0
+			spec.NewChildCompleter = func(agent.AgentDefinition, agent.ModelResolution, string) model.Completer {
+				mu.Lock()
+				children++
+				mu.Unlock()
+				return engineModel{}
+			}
+			host, err := Open(context.Background(), spec)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			defer func() { _ = host.Close() }()
+			if got := host.Spec().ToolsetVersion; got != tc.version {
+				t.Fatalf("host toolset version = %q, want %q", got, tc.version)
+			}
+			run := RunSpec{NewCompleter: func(model.Dialect, string, string) model.Completer {
+				return &taskCountDelegateModel{tasks: tc.tasks}
+			}}
+			runner, err := host.BuildRunner(run, nil, nil, nil)
+			if err != nil {
+				t.Fatalf("BuildRunner: %v", err)
+			}
+			if _, err := runner.Run(context.Background(), agent.RunOptions{Task: "delegate", TaskSet: true}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			mu.Lock()
+			got := children
+			mu.Unlock()
+			if got != tc.wantChildren {
+				t.Fatalf("children started = %d, want %d", got, tc.wantChildren)
+			}
+		})
+	}
 }
 
 // TestBuildRunnerThreadsToolOptionsMaxTaskBytes pins the engine-direct seam:

@@ -181,7 +181,7 @@ func TestDelegateRejectsBeforeRunning(t *testing.T) {
 		{"unknown member", `{"intent":"x","tasks":[{"agent":"explore","task":"t"}],"extra":true}`, CodeInvalidArgs, "extra"},
 		{"missing intent", `{"tasks":[{"agent":"explore","task":"t"}]}`, CodeInvalidArgs, "intent"},
 		{"empty tasks", `{"intent":"x","tasks":[]}`, CodeInvalidArgs, "at least one"},
-		{"too many tasks", `{"intent":"x","tasks":[{"agent":"explore","task":"1"},{"agent":"explore","task":"2"},{"agent":"explore","task":"3"},{"agent":"explore","task":"4"},{"agent":"explore","task":"5"}]}`, CodeInvalidArgs, "limit of 4"},
+		{"too many tasks", delegateTasksRaw(9), CodeInvalidArgs, "limit of 8"},
 		{"over-cap task", `{"intent":"x","tasks":[{"agent":"explore","task":"` + strings.Repeat("a", maxSubagentTaskBytes+1) + `"}]}`, CodeInvalidArgs, "limit is"},
 		{"missing task", `{"intent":"x","tasks":[{"agent":"explore"}]}`, CodeInvalidArgs, "task is required"},
 		{"missing agent", `{"intent":"x","tasks":[{"task":"t"}]}`, CodeInvalidArgs, "agent is required"},
@@ -206,6 +206,100 @@ func TestDelegateRejectsBeforeRunning(t *testing.T) {
 				t.Fatalf("a rejected call ran %d task(s)", spawner.calls)
 			}
 		})
+	}
+}
+
+// delegateTasksRaw builds a delegate call with n tasks in array order.
+func delegateTasksRaw(n int) string {
+	tasks := make([]string, n)
+	for i := range n {
+		tasks[i] = fmt.Sprintf(`{"agent":"explore","task":"task %d"}`, i+1)
+	}
+	return `{"intent":"x","tasks":[` + strings.Join(tasks, ",") + `]}`
+}
+
+func TestDelegateTaskLimitFollowsToolsetVersion(t *testing.T) {
+	tests := []struct {
+		name      string
+		version   string
+		tasks     int
+		wantOK    bool
+		wantLimit int
+	}{
+		{name: "frozen v5 admits four", version: "toolset-v5", tasks: 4, wantOK: true},
+		{name: "frozen v5 rejects five", version: "toolset-v5", tasks: 5, wantLimit: legacyMaxDelegateTasks},
+		{name: "current admits eight", version: Version, tasks: 8, wantOK: true},
+		{name: "current rejects nine", version: Version, tasks: 9, wantLimit: maxDelegateTasks},
+		{name: "empty uses the current cap", version: "", tasks: 8, wantOK: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			spawner := defaultSpawner()
+			spawner.fn = func(_ context.Context, _ Call, specs []SubagentSpec) SpawnResult {
+				reports := make([]SubagentReport, len(specs))
+				for i := range reports {
+					reports[i] = delegatedReport("explore", SubagentCompleted)
+				}
+				return SpawnResult{Reports: reports, Execution: ExecutionConcurrent}
+			}
+			registry := newDelegateRegistry(t, spawner)
+			registry.SetToolsetVersion(tc.version)
+			res := executeRaw(t, registry, "delegate", delegateTasksRaw(tc.tasks))
+			if tc.wantOK {
+				if !res.OK || res.Code != CodeOK {
+					t.Fatalf("delegate = ok=%v code=%s error=%q", res.OK, res.Code, res.Error)
+				}
+				if len(spawner.got) != tc.tasks {
+					t.Fatalf("specs = %d, want %d", len(spawner.got), tc.tasks)
+				}
+				for i, spec := range spawner.got {
+					if want := fmt.Sprintf("task %d", i+1); spec.Task != want {
+						t.Fatalf("spec %d task = %q, want %q", i, spec.Task, want)
+					}
+				}
+				return
+			}
+			want := fmt.Sprintf("limit of %d", tc.wantLimit)
+			if res.OK || res.Code != CodeInvalidArgs || !strings.Contains(res.Error, want) {
+				t.Fatalf("delegate = ok=%v code=%s error=%q, want invalid_args containing %q", res.OK, res.Code, res.Error, want)
+			}
+			if spawner.calls != 0 {
+				t.Fatalf("a rejected call ran %d task(s)", spawner.calls)
+			}
+		})
+	}
+}
+
+// TestDelegateDetailsAdmitEightRealisticReports guards the details cap against
+// the eight-task fan-out: eight completed tasks with a realistic intent length
+// and model ID must fit in one details payload.
+func TestDelegateDetailsAdmitEightRealisticReports(t *testing.T) {
+	reports := make([]SubagentReport, 8)
+	for i := range reports {
+		reports[i] = delegatedReport("explore", SubagentCompleted)
+		reports[i].Model = "gpt-5-codex"
+		reports[i].Effort = "high"
+		reports[i].Intent = strings.Repeat("investigate the pipeline ", 6) + fmt.Sprintf("%d", i+1)
+	}
+	registry := newDelegateRegistry(t, defaultSpawner(reports...))
+	res := executeRaw(t, registry, "delegate", delegateTasksRaw(8))
+	if !res.OK || res.Code != CodeOK {
+		t.Fatalf("delegate = ok=%v code=%s error=%q", res.OK, res.Code, res.Error)
+	}
+	details, ok := ParseDelegateDetails(res.Details)
+	if !ok {
+		t.Fatalf("details did not decode: %s", res.Details)
+	}
+	if len(details.Tasks) != 8 {
+		t.Fatalf("tasks = %d, want 8", len(details.Tasks))
+	}
+	for i, task := range details.Tasks {
+		if task.Status != SubagentCompleted || task.Model != "gpt-5-codex" {
+			t.Fatalf("task %d = %+v", i+1, task)
+		}
+	}
+	if len(res.Details) > maxDelegateDetails {
+		t.Fatalf("details are %d bytes, over the cap %d", len(res.Details), maxDelegateDetails)
 	}
 }
 

@@ -36,6 +36,9 @@ func Open(ctx context.Context, spec Spec) (*Host, error) {
 	if spec.MaxSubagents < -1 {
 		return nil, configError("MaxSubagents", "must be -1 or greater")
 	}
+	if spec.MaxConcurrentChildren < 0 {
+		return nil, configError("MaxConcurrentChildren", "must not be negative")
+	}
 	if spec.ToolOptions.MaxTaskBytes < 0 {
 		return nil, configError("ToolOptions.MaxTaskBytes", "must not be negative")
 	}

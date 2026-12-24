@@ -72,7 +72,7 @@ func TestProjectSystemPromptAndEstimate(t *testing.T) {
 func TestProjectSelectsToolsetSchemas(t *testing.T) {
 	workspace := "/workspace/project"
 	limits := Limits{MaxInputTokens: 1_000_000, CompactionTarget: 1_000_000}
-	for _, version := range []string{"toolset-v0", "toolset-v1"} {
+	for _, version := range []string{"toolset-v0", "toolset-v1", "toolset-v5"} {
 		t.Run(version, func(t *testing.T) {
 			events := []session.Event{
 				startEventForToolset(t, workspace, version),

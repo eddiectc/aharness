@@ -142,9 +142,11 @@ surface, field-level rules, and compatibility rules are in
   [limits.md](docs/limits.md).
 - **Delegation.** `DelegationConfig.Agents` is required: the SDK ships no role
   definitions, and `Example_delegation` in `example_test.go` is the starting
-  template. `ObserveChild` opts into a live per-child view. `MaxTaskBytes`
-  replaces the default 16 KiB delegated-task cap when a host generates larger
-  tasks. Depth is one. See
+  template. `ObserveChild` opts into a live per-child view. A `delegate` call
+  takes up to eight tasks; `MaxConcurrentChildren` bounds concurrent children
+  (0 selects the default of 8, and a configured 4 keeps the previous cap).
+  `MaxTaskBytes` replaces the default 16 KiB delegated-task cap when a host
+  generates larger tasks. Depth is one. See
   [architecture §3.2.1](docs/architecture/facade.md#321-public-library-facade).
 
 ### Tools and policy

@@ -8,6 +8,27 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `DelegationConfig.MaxConcurrentChildren` bounds how many children one
+  concurrent `delegate` call runs at once: 0 selects the default of 8, a
+  positive value replaces it, 4 keeps the previous cap, and a negative value is
+  a `ConfigError` ([#95](https://github.com/eddiectc/aharness/issues/95)). The
+  component equivalent is `engine.Spec.MaxConcurrentChildren` /
+  `agent.SpawnerOptions.MaxConcurrentChildren`.
+
+### Changed
+
+- The toolset version is now `toolset-v6`; `toolset-v0` through `toolset-v5`
+  stay frozen for replay. `toolset-v6` raises the `delegate` declaration to
+  eight tasks (description and `maxItems: 8`) without adding a tool. New
+  sessions record `toolset-v6`; a recorded `toolset-v2` through `toolset-v5`
+  session keeps its four-task declaration and limit, and a ninth task in a v6
+  call is `invalid_args` naming the cap. `tools.Registry.SetToolsetVersion`
+  selects the recorded version's declarations and task limit. The `delegate`
+  `details` payload cap is now 8 KiB (`maxDelegateDetails`), up from 4 KiB, so
+  an eight-task call with realistic task intents fits in one recorded result.
+
 ## [v0.15.0] - 2026-12-19
 
 This is a minor release before `v1.0.0` that adds one builtin tool,

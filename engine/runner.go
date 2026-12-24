@@ -84,13 +84,14 @@ func (h *Host) BuildRunnerWithSpawner(run RunSpec, display func(agent.DisplayEve
 				opts.ImageInput = rootImageInput
 				return opts
 			},
-			NewRegistry:   h.spec.NewRegistry,
-			Logger:        h.spec.Logger,
-			Display:       display,
-			Observe:       observeChild,
-			ParentSession: h.ID(),
-			ParentSeq:     h.store.LastSeq,
-			MaxSubagents:  internalMaxSubagents(maxSubagents),
+			NewRegistry:           h.spec.NewRegistry,
+			Logger:                h.spec.Logger,
+			Display:               display,
+			Observe:               observeChild,
+			ParentSession:         h.ID(),
+			ParentSeq:             h.store.LastSeq,
+			MaxSubagents:          internalMaxSubagents(maxSubagents),
+			MaxConcurrentChildren: h.spec.MaxConcurrentChildren,
 		})
 	}
 
@@ -119,6 +120,7 @@ func (h *Host) BuildRunnerWithSpawner(run RunSpec, display func(agent.DisplayEve
 		return nil, nil, err
 	}
 	registry.SetGrant(cloneGrant(rootGrant))
+	registry.SetToolsetVersion(h.spec.ToolsetVersion)
 	registry.SetImageInput(rootImageInput)
 	registry.SeedTodo(agent.RestoreTodo(h.store.Events()))
 	completer := run.NewCompleter

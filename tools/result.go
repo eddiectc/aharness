@@ -12,9 +12,9 @@ import (
 	"github.com/eddiectc/aharness/model"
 )
 
-// Version is the current toolset/prompt version. toolset-v5 adds generate_model
-// to the frozen v4 set; v0, v1, v2, v3, and v4 stay replayable.
-const Version = "toolset-v5"
+// Version is the current toolset/prompt version. toolset-v6 raises the
+// delegate task cap to eight; v0 through v5 stay replayable.
+const Version = "toolset-v6"
 
 // Code is a stable, model-visible tool result code.
 type Code string

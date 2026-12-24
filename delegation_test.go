@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eddiectc/aharness"
@@ -18,6 +19,138 @@ import (
 func delegateArgs(tasks ...map[string]string) json.RawMessage {
 	raw, _ := json.Marshal(map[string]any{"intent": "delegate research", "tasks": tasks})
 	return raw
+}
+
+// gatedChildModel blocks each child's model call until gate closes and counts
+// how many children entered, so synctest.Wait can observe the in-flight count.
+type gatedChildModel struct {
+	mu      *sync.Mutex
+	entered *int
+	gate    <-chan struct{}
+}
+
+func (m *gatedChildModel) Complete(ctx context.Context, _ aharness.Request) (aharness.Response, error) {
+	m.mu.Lock()
+	*m.entered++
+	m.mu.Unlock()
+	select {
+	case <-m.gate:
+	case <-ctx.Done():
+		return aharness.Response{}, ctx.Err()
+	}
+	return aharness.Response{
+		Text:         "child done",
+		FinishReason: aharness.FinishStop,
+		Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
+	}, nil
+}
+
+func TestDelegationConcurrencyAndReportOrder(t *testing.T) {
+	tests := []struct {
+		name          string
+		tasks         int
+		maxConcurrent int
+		wantInFlight  int
+	}{
+		{name: "eight tasks run concurrently by default", tasks: 8, maxConcurrent: 0, wantInFlight: 8},
+		{name: "configured concurrency of four keeps the previous cap", tasks: 6, maxConcurrent: 4, wantInFlight: 4},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tasks := make([]map[string]string, tc.tasks)
+				for i := range tasks {
+					tasks[i] = map[string]string{"agent": "analyst", "task": fmt.Sprintf("job %d", i+1)}
+				}
+				parentModel := &scriptedModel{responses: []aharness.Response{
+					{
+						ToolCalls: []aharness.ToolCall{{
+							ID:        "delegate-1",
+							Name:      "delegate",
+							Arguments: delegateArgs(tasks...),
+						}},
+						FinishReason: aharness.FinishToolCalls,
+						Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
+					},
+					{Text: "parent done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}},
+				}}
+				var mu sync.Mutex
+				entered := 0
+				gate := make(chan struct{})
+				modelCfg := testModel(parentModel)
+				modelCfg.NewCompleter = func(string) aharness.Model {
+					return &gatedChildModel{mu: &mu, entered: &entered, gate: gate}
+				}
+				ag, err := aharness.New(context.Background(), aharness.Config{
+					Workspace: t.TempDir(),
+					StateDir:  t.TempDir(),
+					UserAgent: "aharness-test/1.0",
+					Model:     modelCfg,
+					Tools: &aharness.ToolsConfig{Delegation: &aharness.DelegationConfig{
+						Agents: []aharness.AgentDefinition{{
+							Name:        "analyst",
+							Description: "Read-only analyst.",
+							Prompt:      "Do the task.",
+							Tools:       []aharness.ToolName{aharness.ToolReadFile},
+						}},
+						MaxConcurrentChildren: tc.maxConcurrent,
+					}},
+				})
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				defer func() { _ = ag.Close() }()
+				type outcome struct {
+					result aharness.Result
+					err    error
+				}
+				done := make(chan outcome, 1)
+				go func() {
+					result, err := ag.Run(context.Background(), "fan out", aharness.RunOptions{})
+					done <- outcome{result, err}
+				}()
+				synctest.Wait()
+				mu.Lock()
+				inFlight := entered
+				mu.Unlock()
+				if inFlight != tc.wantInFlight {
+					close(gate)
+					t.Fatalf("children in flight = %d, want %d", inFlight, tc.wantInFlight)
+				}
+				select {
+				case out := <-done:
+					close(gate)
+					t.Fatalf("Run finished before the children were released: %+v", out)
+				default:
+				}
+				close(gate)
+				synctest.Wait()
+				out := <-done
+				if out.err != nil {
+					t.Fatalf("Run: %v", out.err)
+				}
+				if out.result.Status != aharness.StopCompleted {
+					t.Fatalf("status = %q, want completed", out.result.Status)
+				}
+				if len(out.result.Children) != len(tasks) {
+					t.Fatalf("children = %d, want %d", len(out.result.Children), len(tasks))
+				}
+				for i := range tasks {
+					want := fmt.Sprintf("job %d", i+1)
+					child := out.result.Children[i]
+					if child.Status != aharness.SubagentCompleted || child.Intent != want {
+						t.Fatalf("child %d = %+v, want completed for %q", i+1, child, want)
+					}
+				}
+				mu.Lock()
+				total := entered
+				mu.Unlock()
+				if total != len(tasks) {
+					t.Fatalf("children entered = %d after release, want %d", total, len(tasks))
+				}
+			})
+		})
+	}
 }
 
 func TestDelegationFanOutAndChildSteering(t *testing.T) {

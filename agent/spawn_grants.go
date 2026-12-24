@@ -9,9 +9,19 @@ import (
 	"github.com/eddiectc/aharness/tools"
 )
 
-// maxConcurrentChildren caps the children one delegate call may run at once.
-// It matches the schema's maxItems of 4.
-const maxConcurrentChildren = 4
+// maxConcurrentChildren is the default number of children one concurrent
+// delegate call may run at once. It matches the current toolset's delegate
+// schema maxItems; SpawnerOptions.MaxConcurrentChildren replaces it.
+const maxConcurrentChildren = 8
+
+// maxConcurrent returns the number of children one concurrent delegate call
+// may run at once: the configured positive value, or the default of eight.
+func (s *Spawner) maxConcurrent() int {
+	if s.opts.MaxConcurrentChildren > 0 {
+		return s.opts.MaxConcurrentChildren
+	}
+	return maxConcurrentChildren
+}
 
 // isReadOnlyTool reports whether name is safe to run while sibling children
 // share the workspace. The set is deliberately explicit: web_search and

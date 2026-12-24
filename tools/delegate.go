@@ -15,11 +15,29 @@ import (
 // a child, the report a child may return, and the structured summary the
 // parent records.
 const (
-	maxDelegateTasks       = 4
+	// maxDelegateTasks is the delegate task cap of the current toolset,
+	// matching its delegate schema maxItems.
+	maxDelegateTasks = 8
+	// legacyMaxDelegateTasks is the cap of toolset-v2 through toolset-v5,
+	// whose frozen delegate declarations stay at four.
+	legacyMaxDelegateTasks = 4
 	maxSubagentTaskBytes   = 16 << 10
 	maxSubagentReportBytes = 16 << 10
-	maxDelegateDetails     = 4 << 10
+	// maxDelegateDetails bounds the recorded delegate details payload. Eight
+	// tasks with realistic intents exceed the old four-task 4 KiB allowance,
+	// so the cap keeps 1 KiB per task at the eight-task limit.
+	maxDelegateDetails = 8 << 10
 )
+
+// delegateTaskLimit returns the task cap of one toolset version's delegate
+// declaration. An empty version means the current toolset; a frozen or
+// unknown version keeps the smaller legacy cap.
+func delegateTaskLimit(version string) int {
+	if version == "" || version == Version {
+		return maxDelegateTasks
+	}
+	return legacyMaxDelegateTasks
+}
 
 // subagentMarkLine is prepended, never substituted, when a report looks like
 // instruction material. The report body is left byte-identical so the parent
@@ -229,8 +247,8 @@ func (r *Registry) validateDelegateTasks(a DelegateArgs) ([]SubagentSpec, *Resul
 	if len(a.Tasks) == 0 {
 		return nil, resultPtr(invalidArgs("delegate", "tasks must contain at least one task"))
 	}
-	if len(a.Tasks) > maxDelegateTasks {
-		return nil, resultPtr(invalidArgs("delegate", "%d tasks exceeds the limit of %d", len(a.Tasks), maxDelegateTasks))
+	if limit := delegateTaskLimit(r.toolsetVersion); len(a.Tasks) > limit {
+		return nil, resultPtr(invalidArgs("delegate", "%d tasks exceeds the limit of %d", len(a.Tasks), limit))
 	}
 	available := r.opts.Spawning.Agents()
 	names := make([]string, 0, len(available))
