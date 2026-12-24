@@ -24,8 +24,8 @@ type Runner struct {
 
 // New returns a runner wired to the production dialect adapter, tool
 // registry, and session store. The caller owns closing the store and, before
-// the first Run, setting the grant and seeding the checklist with
-// registry.SeedTodo(agent.RestoreTodo(store.Events())).
+// the first Run, setting the grant and recorded toolset version and seeding
+// the checklist with registry.SeedTodo(agent.RestoreTodo(store.Events())).
 func New(cfg Config, c model.Completer, reg *tools.Registry, store *session.Store) *Runner {
 	return newRunner(cfg, c, reg, store)
 }

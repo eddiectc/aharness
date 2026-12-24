@@ -23,7 +23,10 @@ const (
 	legacyMaxDelegateTasks = 4
 	maxSubagentTaskBytes   = 16 << 10
 	maxSubagentReportBytes = 16 << 10
-	maxDelegateDetails     = 4 << 10
+	// maxDelegateDetails bounds the recorded delegate details payload. Eight
+	// tasks with realistic intents exceed the old four-task 4 KiB allowance,
+	// so the cap keeps 1 KiB per task at the eight-task limit.
+	maxDelegateDetails = 8 << 10
 )
 
 // delegateTaskLimit returns the task cap of one toolset version's delegate

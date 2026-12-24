@@ -492,6 +492,28 @@ func TestDelegateSchemaCapMatchesRegistryLimit(t *testing.T) {
 	}
 }
 
+func TestRegistrySchemasFollowToolsetVersion(t *testing.T) {
+	registry, _ := newTestRegistry(t)
+	registry.SetToolsetVersion("toolset-v5")
+	got := registry.Schemas()
+	want := SchemasForMust(t, "toolset-v5")
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("SetToolsetVersion(toolset-v5) Schemas() does not match SchemasFor")
+	}
+	delegate := findSchema(t, got, NameDelegate)
+	if !strings.Contains(string(delegate.Parameters), `"maxItems": 4`) {
+		t.Fatalf("toolset-v5 registry delegate schema lacks maxItems 4: %s", delegate.Parameters)
+	}
+	registry.SetToolsetVersion("")
+	if !reflect.DeepEqual(registry.Schemas(), Schemas()) {
+		t.Fatal("clearing the version did not restore the current toolset")
+	}
+	registry.SetToolsetVersion("toolset-v9")
+	if !reflect.DeepEqual(registry.Schemas(), Schemas()) {
+		t.Fatal("unknown version did not fall back to the current toolset")
+	}
+}
+
 func SchemasForMust(t *testing.T, version string) []model.ToolSchema {
 	t.Helper()
 	schemas, err := SchemasFor(version)

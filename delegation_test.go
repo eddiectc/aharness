@@ -93,7 +93,6 @@ func TestDelegationConcurrencyAndReportOrder(t *testing.T) {
 							Prompt:      "Do the task.",
 							Tools:       []aharness.ToolName{aharness.ToolReadFile},
 						}},
-						MaxSubagents:          8,
 						MaxConcurrentChildren: tc.maxConcurrent,
 					}},
 				})

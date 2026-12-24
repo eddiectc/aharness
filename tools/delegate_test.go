@@ -270,6 +270,39 @@ func TestDelegateTaskLimitFollowsToolsetVersion(t *testing.T) {
 	}
 }
 
+// TestDelegateDetailsAdmitEightRealisticReports guards the details cap against
+// the eight-task fan-out: eight completed tasks with a realistic intent length
+// and model ID must fit in one details payload.
+func TestDelegateDetailsAdmitEightRealisticReports(t *testing.T) {
+	reports := make([]SubagentReport, 8)
+	for i := range reports {
+		reports[i] = delegatedReport("explore", SubagentCompleted)
+		reports[i].Model = "gpt-5-codex"
+		reports[i].Effort = "high"
+		reports[i].Intent = strings.Repeat("investigate the pipeline ", 6) + fmt.Sprintf("%d", i+1)
+	}
+	registry := newDelegateRegistry(t, defaultSpawner(reports...))
+	res := executeRaw(t, registry, "delegate", delegateTasksRaw(8))
+	if !res.OK || res.Code != CodeOK {
+		t.Fatalf("delegate = ok=%v code=%s error=%q", res.OK, res.Code, res.Error)
+	}
+	details, ok := ParseDelegateDetails(res.Details)
+	if !ok {
+		t.Fatalf("details did not decode: %s", res.Details)
+	}
+	if len(details.Tasks) != 8 {
+		t.Fatalf("tasks = %d, want 8", len(details.Tasks))
+	}
+	for i, task := range details.Tasks {
+		if task.Status != SubagentCompleted || task.Model != "gpt-5-codex" {
+			t.Fatalf("task %d = %+v", i+1, task)
+		}
+	}
+	if len(res.Details) > maxDelegateDetails {
+		t.Fatalf("details are %d bytes, over the cap %d", len(res.Details), maxDelegateDetails)
+	}
+}
+
 func TestDelegateTaskBytesLimit(t *testing.T) {
 	configured := maxSubagentTaskBytes + 4096
 	tests := []struct {

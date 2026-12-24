@@ -25,7 +25,9 @@ changes are called out under **Changed** and **Removed**.
   sessions record `toolset-v6`; a recorded `toolset-v2` through `toolset-v5`
   session keeps its four-task declaration and limit, and a ninth task in a v6
   call is `invalid_args` naming the cap. `tools.Registry.SetToolsetVersion`
-  selects the recorded version's task limit.
+  selects the recorded version's declarations and task limit. The `delegate`
+  `details` payload cap is now 8 KiB (`maxDelegateDetails`), up from 4 KiB, so
+  an eight-task call with realistic task intents fits in one recorded result.
 
 ## [v0.15.0] - 2026-12-19
 
