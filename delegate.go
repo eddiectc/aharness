@@ -48,6 +48,13 @@ type DelegationConfig struct {
 	// MaxSubagents bounds fresh children per run. 0 selects the default of 8;
 	// -1 means unlimited.
 	MaxSubagents int
+	// MaxConcurrentChildren bounds how many tasks one concurrent delegate call
+	// runs at once. 0 selects the default of 8, matching the current toolset's
+	// delegate schema cap; a positive value replaces it, so 4 keeps the previous
+	// cap; a negative value is a ConfigError. A sequential call is unaffected.
+	// It is host construction config, not recorded session state; supply it
+	// again on Resume and Fork.
+	MaxConcurrentChildren int
 	// MaxTaskBytes bounds one delegated task in bytes. 0 selects the default
 	// of 16 KiB; a positive value replaces it. A negative value is a
 	// ConfigError. It is host construction config, not recorded session
@@ -98,6 +105,9 @@ func newDelegationSetup(cfg *DelegationConfig, parent *ModelConfig, enabled map[
 	}
 	if cfg.MaxSubagents < -1 {
 		return nil, &ConfigError{Field: "Tools.Delegation.MaxSubagents", Detail: "must be -1 or greater"}
+	}
+	if cfg.MaxConcurrentChildren < 0 {
+		return nil, &ConfigError{Field: "Tools.Delegation.MaxConcurrentChildren", Detail: "must not be negative"}
 	}
 	if cfg.MaxTaskBytes < 0 {
 		return nil, &ConfigError{Field: "Tools.Delegation.MaxTaskBytes", Detail: "must not be negative"}

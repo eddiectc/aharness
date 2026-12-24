@@ -110,14 +110,18 @@ type SpawnerOptions struct {
 	ParentSeq func() uint64
 	// MaxSubagents bounds fresh children per run; 0 means unlimited.
 	MaxSubagents int
+	// MaxConcurrentChildren bounds how many tasks one concurrent delegate call
+	// runs at once. 0 or a negative value selects the default of 8, matching
+	// the current delegate schema maxItems; a positive value replaces it.
+	MaxConcurrentChildren int
 	// Now is the clock used to throttle progress events; nil uses time.Now.
 	Now func() time.Time
 }
 
 // Spawner runs delegated tasks as child sessions. A call whose every task
 // holds a read-only or concurrency-safe grant executes its tasks concurrently
-// under maxConcurrentChildren; any other call executes in array order. The
-// parent run is suspended for the whole call either way.
+// under MaxConcurrentChildren (eight by default); any other call executes in
+// array order. The parent run is suspended for the whole call either way.
 type Spawner struct {
 	opts SpawnerOptions
 

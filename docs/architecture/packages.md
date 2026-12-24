@@ -149,6 +149,7 @@ name, not assume the facade's shape:
 | 3D model generation provider | `ToolsConfig.ModelGeneration` (`ModelGenerationConfig`) | `engine.Spec.ToolOptions` ↔ `tools.Options` (`ModelGenerationURL`, `ModelGenerationKey`, `ModelGenerationModel`, `ModelGenerationTimeout`) |
 | Agent name | `Config.AgentName` | `engine.Spec.Agent` ↔ `agent.Config.Agent` |
 | Delegated task cap | `DelegationConfig.MaxTaskBytes` | `engine.Spec.ToolOptions.MaxTaskBytes` ↔ `tools.Options.MaxTaskBytes`; 0 keeps the 16 KiB default, a negative value is a `ConfigError`, never recorded |
+| Delegated concurrency | `DelegationConfig.MaxConcurrentChildren` | `engine.Spec.MaxConcurrentChildren` ↔ `agent.SpawnerOptions.MaxConcurrentChildren`; 0 selects the default of 8, a positive value replaces it, a negative value is a `ConfigError`, never recorded |
 
 Effort type unification and field renames are deliberately deferred; this table
 is the contract for hosts that mix levels today.
@@ -197,7 +198,10 @@ is the contract for hosts that mix levels today.
   paired with a result and then stops the run with `internal_error`. `SetGrant`
   narrows the registry to a recorded tool-name allowlist; `Schemas` returns only
   granted declarations and `Execute` rejects an ungranted name with
-  `unknown_tool` without running it, so a grant is enforced twice. `Call`
+  `unknown_tool` without running it, so a grant is enforced twice.
+  `SetToolsetVersion` selects the recorded toolset version's `delegate` task
+  limit: four for `toolset-v2` through `toolset-v5`, eight for the current
+  version; empty selects the current version. `Call`
   carries the parent tool-call ID (recorded as a child's `parent_call_id`), the
   parent turn, and the parent's cumulative usage. `NormalizeImage` applies the
   `read_image` sniffing, source caps, downscale, and delivered cap to caller

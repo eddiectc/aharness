@@ -268,10 +268,10 @@ func TestNamesForVersionAndExclusions(t *testing.T) {
 }
 
 func TestSchemasForToolsetVersions(t *testing.T) {
-	if Version != "toolset-v5" {
-		t.Fatalf("Version = %q, want toolset-v5", Version)
+	if Version != "toolset-v6" {
+		t.Fatalf("Version = %q, want toolset-v6", Version)
 	}
-	if !SupportsVersion("toolset-v0") || !SupportsVersion("toolset-v1") || !SupportsVersion("toolset-v2") || !SupportsVersion("toolset-v3") || !SupportsVersion("toolset-v4") {
+	if !SupportsVersion("toolset-v0") || !SupportsVersion("toolset-v1") || !SupportsVersion("toolset-v2") || !SupportsVersion("toolset-v3") || !SupportsVersion("toolset-v4") || !SupportsVersion("toolset-v5") {
 		t.Errorf("SupportsVersion rejects a replayable version")
 	}
 	if SupportsVersion("toolset-v9") || SupportsVersion("") {
@@ -301,11 +301,15 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SchemasFor(toolset-v4): %v", err)
 	}
-	v5, err := SchemasFor(Version)
+	v5, err := SchemasFor("toolset-v5")
+	if err != nil {
+		t.Fatalf("SchemasFor(toolset-v5): %v", err)
+	}
+	v6, err := SchemasFor(Version)
 	if err != nil {
 		t.Fatalf("SchemasFor(%s): %v", Version, err)
 	}
-	if got := Schemas(); !reflect.DeepEqual(got, v5) {
+	if got := Schemas(); !reflect.DeepEqual(got, v6) {
 		t.Errorf("Schemas() does not return the current set")
 	}
 	if got, want := names(v2), names(v1)+",delegate"; got != want {
@@ -319,6 +323,9 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	}
 	if got, want := names(v5), names(v4)+",generate_model"; got != want {
 		t.Errorf("toolset-v5 names = %q, want %q", got, want)
+	}
+	if got, want := names(v6), names(v5); got != want {
+		t.Errorf("toolset-v6 names = %q, want the v5 tool set %q", got, want)
 	}
 	if _, ok := schemaByName(v2, "read_image"); ok {
 		t.Errorf("toolset-v2 declares read_image; the frozen set must not grow")
@@ -349,6 +356,34 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	for _, want := range []string{`"maxItems": 4`, `"maxLength": 8192`, `"required": ["intent", "path"]`} {
 		if !strings.Contains(string(v5Model.Parameters), want) {
 			t.Errorf("toolset-v5 generate_model parameters missing %s", want)
+		}
+	}
+	// toolset-v5 stays frozen at the four-task delegate declaration.
+	v5Delegate := findSchema(t, v5, NameDelegate)
+	if !strings.Contains(v5Delegate.Description, "up to four child agents") {
+		t.Errorf("toolset-v5 delegate description changed: %q", v5Delegate.Description)
+	}
+	if !strings.Contains(string(v5Delegate.Parameters), `"maxItems": 4`) {
+		t.Errorf("toolset-v5 delegate parameters changed: %s", v5Delegate.Parameters)
+	}
+	// toolset-v6 changes only the delegate declaration; every other schema is
+	// byte-identical to v5.
+	v6Delegate := findSchema(t, v6, NameDelegate)
+	if !strings.Contains(v6Delegate.Description, "up to eight child agents") {
+		t.Errorf("toolset-v6 delegate description = %q, want up to eight child agents", v6Delegate.Description)
+	}
+	if !strings.Contains(string(v6Delegate.Parameters), `"maxItems": 8`) {
+		t.Errorf("toolset-v6 delegate parameters missing maxItems 8: %s", v6Delegate.Parameters)
+	}
+	if len(v6) != len(v5) {
+		t.Fatalf("toolset-v6 schemas = %d, want %d", len(v6), len(v5))
+	}
+	for i, schema := range v5 {
+		if schema.Name == NameDelegate {
+			continue
+		}
+		if !reflect.DeepEqual(schema, v6[i]) {
+			t.Errorf("toolset-v6 %s differs from the frozen toolset-v5 declaration", schema.Name)
 		}
 	}
 	if got, want := names(v0), "read_file,edit_file,search,run_command"; got != want {
@@ -426,6 +461,34 @@ func TestSchemasForToolsetVersions(t *testing.T) {
 	v1[0].Name = "mutated"
 	if Schemas()[0].Name != "read_file" {
 		t.Errorf("Schemas shares its backing slice with callers")
+	}
+}
+
+// TestDelegateSchemaCapMatchesRegistryLimit keeps the schema maxItems and the
+// execution limit from drifting apart for every version that declares
+// delegate.
+func TestDelegateSchemaCapMatchesRegistryLimit(t *testing.T) {
+	for _, version := range []string{"toolset-v2", "toolset-v3", "toolset-v4", "toolset-v5", Version} {
+		t.Run(version, func(t *testing.T) {
+			schema := findSchema(t, SchemasForMust(t, version), NameDelegate)
+			var doc struct {
+				Properties map[string]struct {
+					MaxItems int `json:"maxItems"`
+				} `json:"properties"`
+			}
+			if err := jsonv2.Unmarshal(schema.Parameters, &doc); err != nil {
+				t.Fatalf("unmarshal delegate schema: %v", err)
+			}
+			if got, want := doc.Properties["tasks"].MaxItems, delegateTaskLimit(version); got != want {
+				t.Fatalf("%s delegate maxItems = %d, task limit = %d", version, got, want)
+			}
+		})
+	}
+	if got := delegateTaskLimit(""); got != maxDelegateTasks {
+		t.Fatalf("delegateTaskLimit(\"\") = %d, want the current cap %d", got, maxDelegateTasks)
+	}
+	if got := delegateTaskLimit("toolset-v9"); got != legacyMaxDelegateTasks {
+		t.Fatalf("delegateTaskLimit(unknown) = %d, want the smaller legacy cap %d", got, legacyMaxDelegateTasks)
 	}
 }
 

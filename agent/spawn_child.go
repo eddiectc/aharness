@@ -40,10 +40,10 @@ func (s *Spawner) Spawn(ctx context.Context, call tools.Call, specs []tools.Suba
 	}
 
 	// Every task writes a distinct report index, so the slice needs no lock.
-	// maxConcurrentChildren currently equals the schema cap, but the semaphore
-	// keeps the bound explicit if either changes.
+	// The semaphore bounds children in flight at the configured cap; the
+	// delegate schema's maxItems bounds the call's array length.
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, maxConcurrentChildren)
+	slots := make(chan struct{}, s.maxConcurrent())
 	for i, spec := range specs {
 		if ctx.Err() != nil {
 			reports[i] = notStartedReport(spec)
@@ -287,6 +287,7 @@ func (s *Spawner) runChildOnStore(ctx context.Context, cfg Config, store *sessio
 			tools.CodeInternal, tools.SubagentFailed, fmt.Sprintf("prepare child tool registry: %v", err))
 	}
 	registry.SetGrant(cfg.Tools)
+	registry.SetToolsetVersion(cfg.ToolsetVersion)
 	// Seed from the child's own log like a resumed parent: an unseeded read
 	// records empty details and erases the checklist the todo-hint reads.
 	registry.SeedTodo(RestoreTodo(store.Events()))

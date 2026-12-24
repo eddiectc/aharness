@@ -43,6 +43,9 @@ type Registry struct {
 	modelGen    *modelGenerationTool
 	todos       todoState
 	grant       []string
+	// toolsetVersion selects the recorded toolset's versioned tool behavior.
+	// Empty selects the current toolset.
+	toolsetVersion string
 }
 
 // NewRegistry constructs the tool registry for one workspace.
@@ -101,6 +104,15 @@ func cloneOptionalBool(v *bool) *bool {
 // Execute rejects a call to a tool the grant omits without running it.
 func (r *Registry) SetGrant(names []string) {
 	r.grant = cloneNames(names)
+}
+
+// SetToolsetVersion records the toolset version whose declarations govern
+// this registry. The delegate task limit follows that version's delegate
+// schema: four for toolset-v2 through toolset-v5, eight for the current
+// toolset. Empty means the current toolset; an unknown version keeps the
+// smaller legacy limit.
+func (r *Registry) SetToolsetVersion(version string) {
+	r.toolsetVersion = version
 }
 
 // cloneNames preserves the nil/non-nil distinction: nil means every tool, an
