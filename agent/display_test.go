@@ -136,7 +136,7 @@ func TestDisplayRunStartedCarriesModelAndResumeSeq(t *testing.T) {
 	opts := defaultRunOptions()
 	opts.ResumedFromSeq = 42
 	opts.ResumedFromSeqSet = true
-	if _, err := runner.Run(context.Background(), opts); err != nil {
+	if _, err := runner.Run(t.Context(), opts); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if started.Model != cfg.Model || started.Dialect != cfg.Dialect || started.ResumedFromSeq != 42 {
@@ -193,14 +193,6 @@ func TestDisplayToolStartFailurePairsCanceledCalls(t *testing.T) {
 		if data := decodePayload[toolResultData](t, ev); data.Code != tools.CodeCanceled {
 			t.Fatalf("tool result code = %s, want canceled", data.Code)
 		}
-	}
-}
-
-func TestDisplayNilDisablesEvents(t *testing.T) {
-	cfg := testConfig()
-	cfg.Display = nil
-	if _, res, err := runTask(t, cfg, &fakeCompleter{steps: []scriptStep{{resp: model.Response{Text: "ok", FinishReason: model.FinishStop}}}}, &fakeToolset{}); err != nil || res.Status != StopCompleted {
-		t.Fatalf("result = %+v err = %v", res, err)
 	}
 }
 

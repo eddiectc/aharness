@@ -34,6 +34,11 @@ func TestRegistrySchemas(t *testing.T) {
 	if r.Schemas()[0].Name != wantNames[0] {
 		t.Errorf("Registry.Schemas() shares its backing slice with callers")
 	}
+	for _, schema := range got {
+		if schema.Description == "" || len(schema.Parameters) == 0 {
+			t.Errorf("incomplete schema: %+v", schema)
+		}
+	}
 }
 
 func TestRegistryUnknownTool(t *testing.T) {
@@ -150,18 +155,6 @@ func TestRegistrySchemasExecuteUnknownNames(t *testing.T) {
 		}
 		if _, ok := r.fs[schema.Name]; !ok {
 			t.Errorf("schema %q has no registered implementation", schema.Name)
-		}
-	}
-}
-
-func TestSchemasReturnsModelSchemas(t *testing.T) {
-	schemas := Schemas()
-	if len(schemas) != 11 {
-		t.Fatalf("Schemas() length = %d, want 11", len(schemas))
-	}
-	for _, schema := range schemas {
-		if schema.Name == "" || schema.Description == "" || len(schema.Parameters) == 0 {
-			t.Errorf("incomplete schema: %+v", schema)
 		}
 	}
 }

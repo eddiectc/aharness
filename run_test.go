@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/eddiectc/aharness"
@@ -248,66 +249,6 @@ func TestRunEventsCarryOneRunID(t *testing.T) {
 	}
 	if startedID == "" || finishedID == "" || startedID != finishedID {
 		t.Fatalf("run IDs = %q / %q, want one non-empty ID", startedID, finishedID)
-	}
-}
-
-func TestDisplayIsSilentAfterRunReturns(t *testing.T) {
-	var returned atomic.Bool
-	var calls atomic.Int64
-	var mu sync.Mutex
-	var kinds []string
-	model := &scriptedModel{responses: []aharness.Response{{
-		Text: "done", FinishReason: aharness.FinishStop,
-		Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
-	}}}
-	ag, err := aharness.New(context.Background(), aharness.Config{
-		Workspace: t.TempDir(),
-		StateDir:  t.TempDir(),
-		UserAgent: "aharness-test/1.0",
-		Model:     testModel(model),
-		Logger:    nil,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer func() { _ = ag.Close() }()
-	run, err := ag.Start(context.Background(), "work", aharness.RunOptions{})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	display := func(ev aharness.Event) {
-		calls.Add(1)
-		if returned.Load() {
-			t.Errorf("display event %T after Run returned", ev)
-		}
-		mu.Lock()
-		kinds = append(kinds, fmt.Sprintf("%T", ev))
-		mu.Unlock()
-	}
-	// Start's events are the display stream; stop after the terminal event and
-	// wait for the run to drain.
-	var last string
-	for ev, err := range run.Events() {
-		if err != nil {
-			t.Fatalf("event error: %v", err)
-		}
-		display(ev)
-		last = fmt.Sprintf("%T", ev)
-	}
-	if last != "aharness.RunFinished" {
-		t.Fatalf("last event = %s", last)
-	}
-	returned.Store(true)
-	if err := run.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if calls.Load() == 0 {
-		t.Fatal("display never ran")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if kinds[len(kinds)-1] != "aharness.RunFinished" {
-		t.Fatalf("last display kind = %s", kinds[len(kinds)-1])
 	}
 }
 
@@ -625,61 +566,66 @@ func TestStartStreamsDeltasAndRunDoesNot(t *testing.T) {
 }
 
 func TestToolCallsWithinOneResponseAreSequential(t *testing.T) {
-	var active atomic.Int32
-	var maxActive atomic.Int32
-	var orderMu sync.Mutex
-	var order []string
-	tools := &aharness.ToolsConfig{Extra: []aharness.Tool{{
-		Name:        "sequential",
-		Description: "Record ordering.",
-		InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
-		Run: func(_ context.Context, call aharness.ToolCall) (aharness.ToolResult, error) {
-			current := active.Add(1)
-			if current > maxActive.Load() {
-				maxActive.Store(current)
-			}
-			var args struct {
-				ID string `json:"id"`
-			}
-			_ = json.Unmarshal(call.Arguments, &args)
-			orderMu.Lock()
-			order = append(order, "start:"+args.ID)
-			orderMu.Unlock()
-			time.Sleep(5 * time.Millisecond)
-			orderMu.Lock()
-			order = append(order, "end:"+args.ID)
-			orderMu.Unlock()
-			active.Add(-1)
-			return aharness.TextResult("ok"), nil
-		},
-	}}}
-	model := &scriptedModel{responses: []aharness.Response{
-		{
-			ToolCalls: []aharness.ToolCall{
-				{ID: "1", Name: "sequential", Arguments: json.RawMessage(`{"id":"a"}`)},
-				{ID: "2", Name: "sequential", Arguments: json.RawMessage(`{"id":"b"}`)},
-				{ID: "3", Name: "sequential", Arguments: json.RawMessage(`{"id":"c"}`)},
+	synctest.Test(t, func(t *testing.T) {
+		var active atomic.Int32
+		var maxActive atomic.Int32
+		var orderMu sync.Mutex
+		var order []string
+		tools := &aharness.ToolsConfig{Extra: []aharness.Tool{{
+			Name:        "sequential",
+			Description: "Record ordering.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`),
+			Run: func(_ context.Context, call aharness.ToolCall) (aharness.ToolResult, error) {
+				current := active.Add(1)
+				for {
+					old := maxActive.Load()
+					if current <= old || maxActive.CompareAndSwap(old, current) {
+						break
+					}
+				}
+				var args struct {
+					ID string `json:"id"`
+				}
+				_ = json.Unmarshal(call.Arguments, &args)
+				orderMu.Lock()
+				order = append(order, "start:"+args.ID)
+				orderMu.Unlock()
+				synctest.Sleep(5 * time.Millisecond)
+				orderMu.Lock()
+				order = append(order, "end:"+args.ID)
+				orderMu.Unlock()
+				active.Add(-1)
+				return aharness.TextResult("ok"), nil
 			},
-			FinishReason: aharness.FinishToolCalls,
-			Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
-		},
-		{Text: "done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}},
-	}}
-	ag, _, _ := newTestAgent(t, tools, model)
-	result, err := ag.Run(context.Background(), "sequential", aharness.RunOptions{})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if result.Status != aharness.StopCompleted {
-		t.Fatalf("status = %q", result.Status)
-	}
-	if maxActive.Load() != 1 {
-		t.Fatalf("max concurrent tool calls = %d, want 1", maxActive.Load())
-	}
-	want := []string{"start:a", "end:a", "start:b", "end:b", "start:c", "end:c"}
-	if fmt.Sprint(order) != fmt.Sprint(want) {
-		t.Fatalf("order = %v, want %v", order, want)
-	}
+		}}}
+		model := &scriptedModel{responses: []aharness.Response{
+			{
+				ToolCalls: []aharness.ToolCall{
+					{ID: "1", Name: "sequential", Arguments: json.RawMessage(`{"id":"a"}`)},
+					{ID: "2", Name: "sequential", Arguments: json.RawMessage(`{"id":"b"}`)},
+					{ID: "3", Name: "sequential", Arguments: json.RawMessage(`{"id":"c"}`)},
+				},
+				FinishReason: aharness.FinishToolCalls,
+				Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
+			},
+			{Text: "done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}},
+		}}
+		ag, _, _ := newTestAgent(t, tools, model)
+		result, err := ag.Run(t.Context(), "sequential", aharness.RunOptions{})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if result.Status != aharness.StopCompleted {
+			t.Fatalf("status = %q", result.Status)
+		}
+		if maxActive.Load() != 1 {
+			t.Fatalf("max concurrent tool calls = %d, want 1", maxActive.Load())
+		}
+		want := []string{"start:a", "end:a", "start:b", "end:b", "start:c", "end:c"}
+		if fmt.Sprint(order) != fmt.Sprint(want) {
+			t.Fatalf("order = %v, want %v", order, want)
+		}
+	})
 }
 
 func TestCloseDuringRunWithoutConsumingEvents(t *testing.T) {

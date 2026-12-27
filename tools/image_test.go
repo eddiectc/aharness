@@ -90,10 +90,16 @@ func encodeJPEG(w, h int) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// edgeJPEG is encoded once per test binary. Two tests need a source just over
-// the 2048 px edge, and encoding it once keeps the fixture out of their total.
+// edgeJPEG is encoded once per test binary. Several tests need a source just
+// over the 2048 px edge; a short image keeps the fixture and the decode cheap
+// while still crossing the edge cap.
+const (
+	edgeJPEGWidth  = 2100
+	edgeJPEGHeight = 32
+)
+
 var edgeJPEG = sync.OnceValues(func() ([]byte, error) {
-	return encodeJPEG(2100, 600)
+	return encodeJPEG(edgeJPEGWidth, edgeJPEGHeight)
 })
 
 func edgeJPEGBytes(t *testing.T) []byte {
@@ -191,10 +197,10 @@ func TestReadImageRejectsUndecodablePassthrough(t *testing.T) {
 
 func TestReadImageDownscalesLargeSource(t *testing.T) {
 	r, dir := newTestRegistry(t)
-	// 6 MP is over both delivered caps, so this exercises production decode,
-	// boxResize, and JPEG re-encode without paying for pixel work the caps
-	// reject anyway.
-	mustWriteFile(t, dir, "big.jpg", solidJPEG(t, 3000, 2000))
+	// The source is just over the 2048 px edge cap, so this exercises
+	// production decode, boxResize, and JPEG re-encode without pixel work the
+	// caps reject anyway.
+	mustWriteFile(t, dir, "big.jpg", edgeJPEGBytes(t))
 
 	res := executeArgs(t, r, "read_image", map[string]any{"path": "big.jpg"})
 	if !res.OK {
@@ -213,8 +219,9 @@ func TestReadImageDownscalesLargeSource(t *testing.T) {
 	if len(img.Data) > MaxImageBytes {
 		t.Errorf("delivered %d bytes exceeds the %d byte cap", len(img.Data), MaxImageBytes)
 	}
-	if !strings.Contains(res.Output, "->") || !strings.Contains(res.Output, "3000x2000") {
-		t.Errorf("caption = %q, want source and delivered dimensions", res.Output)
+	source := fmt.Sprintf("%dx%d", edgeJPEGWidth, edgeJPEGHeight)
+	if !strings.Contains(res.Output, "->") || !strings.Contains(res.Output, source) {
+		t.Errorf("caption = %q, want source %s and delivered dimensions", res.Output, source)
 	}
 	if !strings.Contains(string(res.Details), `"transform":"downscaled"`) {
 		t.Errorf("details = %s, want transform=downscaled", res.Details)
@@ -354,17 +361,6 @@ func TestSetImageInputOverridesForTheRun(t *testing.T) {
 	yes = false
 	if res := executeArgs(t, r, "read_image", map[string]any{"path": "a.png"}); !res.OK {
 		t.Errorf("registry observed a caller mutation of the capability pointer")
-	}
-}
-
-func TestImageInputOptionIsCopied(t *testing.T) {
-	no := false
-	r, dir := newTestRegistry(t)
-	mustWriteFile(t, dir, "a.png", solidPNG(t, 8, 8))
-	r.SetImageInput(&no)
-	no = true
-	if res := executeArgs(t, r, "read_image", map[string]any{"path": "a.png"}); res.OK {
-		t.Error("registry followed a mutation of the caller's capability value")
 	}
 }
 

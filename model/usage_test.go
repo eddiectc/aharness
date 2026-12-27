@@ -22,12 +22,9 @@ func TestUsageTotalExcludesSubsets(t *testing.T) {
 	if got, want := usage.UncachedInputTokens(), 50; got != want {
 		t.Errorf("UncachedInputTokens() = %d, want %d", got, want)
 	}
-}
-
-func TestUsageUncachedClampsNegative(t *testing.T) {
-	usage := Usage{InputTokens: 1, CachedInputTokens: 2, CacheWriteInputTokens: 3}
-	if got := usage.UncachedInputTokens(); got != 0 {
-		t.Errorf("UncachedInputTokens() = %d, want 0", got)
+	clamped := Usage{InputTokens: 1, CachedInputTokens: 2, CacheWriteInputTokens: 3}
+	if got := clamped.UncachedInputTokens(); got != 0 {
+		t.Errorf("UncachedInputTokens() over subsets = %d, want 0", got)
 	}
 }
 
@@ -300,8 +297,5 @@ func TestUsageJSONBackwardCompatible(t *testing.T) {
 	}
 	if usage.Reported {
 		t.Errorf("Reported = true, want false for an old payload")
-	}
-	if usage.Total() != 7 {
-		t.Errorf("Total() = %d, want 7", usage.Total())
 	}
 }

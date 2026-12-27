@@ -46,10 +46,13 @@ func baseSpec(t *testing.T, mode Mode) Spec {
 func TestOpenRejectsNegativeMaxConcurrentChildren(t *testing.T) {
 	spec := baseSpec(t, ModeNew)
 	spec.MaxConcurrentChildren = -1
-	if _, err := Open(context.Background(), spec); err == nil {
+	_, err := Open(context.Background(), spec)
+	if err == nil {
 		t.Fatal("Open accepted a negative MaxConcurrentChildren")
-	} else if !strings.Contains(err.Error(), "MaxConcurrentChildren") {
-		t.Fatalf("error = %v, want it to name MaxConcurrentChildren", err)
+	}
+	var configErr *ConfigError
+	if !errors.As(err, &configErr) || configErr.Field != "MaxConcurrentChildren" {
+		t.Fatalf("error = %v, want ConfigError for MaxConcurrentChildren", err)
 	}
 }
 

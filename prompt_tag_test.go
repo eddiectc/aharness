@@ -125,6 +125,9 @@ func TestPromptTagRecordedAndInherited(t *testing.T) {
 	if !strings.Contains(err.Error(), "recorded; fork to change it") {
 		t.Fatalf("Resume different tag error = %v, want the fork hint", err)
 	}
+	if !strings.Contains(err.Error(), tag) {
+		t.Fatalf("Resume different tag error = %v, want the recorded tag", err)
+	}
 }
 
 func TestPromptTagUnsetAndLegacyResume(t *testing.T) {
@@ -163,44 +166,6 @@ func TestPromptTagUnsetAndLegacyResume(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "fork") {
 		t.Fatalf("Resume unrecorded tag error = %v, want the fork hint", err)
-	}
-}
-
-func TestResumeRejectsPromptTagChange(t *testing.T) {
-	const tag = "acode/prompt-v1"
-	stateDir := t.TempDir()
-	ag, err := aharness.New(context.Background(), aharness.Config{
-		Workspace: t.TempDir(),
-		StateDir:  stateDir,
-		UserAgent: "aharness-test/1.0",
-		Model:     testModel(&scriptedModel{}),
-		Tools:     promptTagTools(),
-		PromptTag: tag,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	id := ag.ID()
-	if err := ag.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-
-	_, err = aharness.Resume(context.Background(), aharness.Config{
-		StateDir:  stateDir,
-		UserAgent: "aharness-test/1.0",
-		Model:     testModel(&scriptedModel{}),
-		Tools:     promptTagTools(),
-		PromptTag: "acode/prompt-v2",
-	}, id)
-	if err == nil {
-		t.Fatal("Resume accepted a different prompt tag")
-	}
-	var configErr *aharness.ConfigError
-	if !errors.As(err, &configErr) || configErr.Field != "PromptTag" {
-		t.Fatalf("Resume error = %v, want ConfigError for PromptTag", err)
-	}
-	if !strings.Contains(err.Error(), tag) || !strings.Contains(err.Error(), "fork to change it") {
-		t.Fatalf("Resume error = %v, want the recorded tag and the fork hint", err)
 	}
 }
 

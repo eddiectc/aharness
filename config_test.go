@@ -242,11 +242,20 @@ func TestConfigValidation(t *testing.T) {
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
 			}
+			var configErr *aharness.ConfigError
+			if errors.As(err, &configErr) {
+				if configErr.Field == "" {
+					t.Errorf("ConfigError = %+v, want a field name", configErr)
+				}
+				if tc.wantDetail != "" && !strings.Contains(configErr.Detail, tc.wantDetail) {
+					t.Errorf("ConfigError.Detail = %q, want it to contain %q", configErr.Detail, tc.wantDetail)
+				}
+				return
+			}
 			if tc.wantDetail != "" && !strings.Contains(err.Error(), tc.wantDetail) {
 				t.Fatalf("error = %v, want it to contain %q", err, tc.wantDetail)
 			}
-			var configErr *aharness.ConfigError
-			if !errors.As(err, &configErr) && !errors.Is(err, aharness.ErrModelRequired) && !errors.Is(err, aharness.ErrToolConflict) {
+			if !errors.Is(err, aharness.ErrModelRequired) && !errors.Is(err, aharness.ErrToolConflict) {
 				t.Fatalf("error = %v, want ConfigError or a documented sentinel", err)
 			}
 		})

@@ -258,12 +258,6 @@ func TestParseAgentDefinitionWithTools(t *testing.T) {
 	}
 }
 
-func TestAgentSourceConstants(t *testing.T) {
-	if SourceDefault != "default" || SourceUser != "user" {
-		t.Fatalf("sources = %q/%q, want default/user", SourceDefault, SourceUser)
-	}
-}
-
 func testBaseAgent(name, description string) AgentDefinition {
 	return AgentDefinition{
 		Name:        name,

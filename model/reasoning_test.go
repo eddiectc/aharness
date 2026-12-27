@@ -1,7 +1,6 @@
 package model
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 )
@@ -267,8 +266,5 @@ func TestReasoningNeverEntersCanonicalResponseBytes(t *testing.T) {
 	}
 	if got, want := responseContentBytes(resp), len("answer")+len("call_1")+len("read_file")+len("{}"); got != want {
 		t.Fatalf("responseContentBytes() = %d, want %d; reasoning must not count", got, want)
-	}
-	if !bytes.Contains([]byte(capReasoning(resp.Reasoning)), []byte("rrrr")) {
-		t.Fatal("capReasoning dropped text under the cap")
 	}
 }

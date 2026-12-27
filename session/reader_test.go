@@ -105,27 +105,24 @@ func TestReadAcceptsFinalLineWithoutNewline(t *testing.T) {
 func TestReadSnapshotReturnsAValidPrefix(t *testing.T) {
 	first := makeEvent(1, TypeSessionStart, validData)
 	second := makeEvent(2, TypeUserMessage, `{"text":"hi"}`)
-	content := encodeEventLine(t, first) + encodeEventLine(t, second) + `{"v":2,"seq":3`
-	path := writeLogFile(t, []byte(content))
-
-	got, err := ReadSnapshot(path)
-	if err != nil {
-		t.Fatalf("ReadSnapshot: %v", err)
+	log := encodeEventLine(t, first) + encodeEventLine(t, second)
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{"complete log", log},
+		{"torn final line", log + `{"v":2,"seq":3`},
 	}
-	assertEventsEqual(t, got, []Event{first, second})
-}
-
-func TestReadSnapshotReadsACompleteLog(t *testing.T) {
-	first := makeEvent(1, TypeSessionStart, validData)
-	second := makeEvent(2, TypeUserMessage, `{"text":"hi"}`)
-	content := encodeEventLine(t, first) + encodeEventLine(t, second)
-	path := writeLogFile(t, []byte(content))
-
-	got, err := ReadSnapshot(path)
-	if err != nil {
-		t.Fatalf("ReadSnapshot: %v", err)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeLogFile(t, []byte(tc.content))
+			got, err := ReadSnapshot(path)
+			if err != nil {
+				t.Fatalf("ReadSnapshot: %v", err)
+			}
+			assertEventsEqual(t, got, []Event{first, second})
+		})
 	}
-	assertEventsEqual(t, got, []Event{first, second})
 }
 
 func TestReadToleratesTornFinalLine(t *testing.T) {

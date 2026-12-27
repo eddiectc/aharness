@@ -39,6 +39,14 @@ func TestTodoLifecycle(t *testing.T) {
 	if res.Output != wantSet {
 		t.Errorf("set output = %q, want %q", res.Output, wantSet)
 	}
+	wantItems := []TodoItem{
+		{Content: "Read the docs", Status: TodoCompleted},
+		{Content: "Write the tool", Status: TodoInProgress},
+		{Content: "Run the tests", Status: TodoPending},
+	}
+	if got := decodeTodoDetails(t, res); !slices.Equal(got, wantItems) {
+		t.Errorf("set details = %+v, want %+v", got, wantItems)
+	}
 
 	res = executeArgs(t, r, "todo", map[string]any{"intent": "re-read the plan"})
 	if !res.OK {
@@ -48,6 +56,9 @@ func TestTodoLifecycle(t *testing.T) {
 	if res.Output != wantRead {
 		t.Errorf("read output = %q, want %q", res.Output, wantRead)
 	}
+	if got := decodeTodoDetails(t, res); !slices.Equal(got, wantItems) {
+		t.Errorf("read details = %+v, want %+v", got, wantItems)
+	}
 
 	res = executeArgs(t, r, "todo", map[string]any{"intent": "clear the plan", "items": []any{}})
 	if !res.OK {
@@ -55,6 +66,12 @@ func TestTodoLifecycle(t *testing.T) {
 	}
 	if got, want := res.Output, "Todo list cleared.\n"; got != want {
 		t.Errorf("clear output = %q, want %q", got, want)
+	}
+	if got := decodeTodoDetails(t, res); len(got) != 0 || got == nil {
+		t.Errorf("clear details = %+v (%v), want a non-nil empty list", got, got)
+	}
+	if !strings.Contains(string(res.Details), `"items":[]`) {
+		t.Errorf("clear details = %s, want an explicit empty array", res.Details)
 	}
 	res = executeArgs(t, r, "todo", map[string]any{"intent": "check the plan"})
 	if got, want := res.Output, "Todo list is empty.\n"; got != want {
@@ -196,37 +213,6 @@ func decodeTodoDetails(t *testing.T, res Result) []TodoItem {
 		t.Fatalf("decode todo details %s: %v", res.Details, err)
 	}
 	return details.Items
-}
-
-func TestTodoDetailsRoundTrip(t *testing.T) {
-	r, _ := newTestRegistry(t)
-	want := []TodoItem{
-		{Content: "read the docs", Status: TodoCompleted},
-		{Content: "write the tool", Status: TodoInProgress},
-	}
-	set := executeArgs(t, r, "todo", map[string]any{
-		"intent": "set the plan",
-		"items":  want,
-	})
-	if !set.OK {
-		t.Fatalf("set todo = ok=false code=%s error=%q", set.Code, set.Error)
-	}
-	if got := decodeTodoDetails(t, set); !slices.Equal(got, want) {
-		t.Errorf("set details = %+v, want %+v", got, want)
-	}
-
-	read := executeArgs(t, r, "todo", map[string]any{"intent": "read the plan"})
-	if got := decodeTodoDetails(t, read); !slices.Equal(got, want) {
-		t.Errorf("read details = %+v, want %+v", got, want)
-	}
-
-	clear := executeArgs(t, r, "todo", map[string]any{"intent": "clear the plan", "items": []any{}})
-	if got := decodeTodoDetails(t, clear); len(got) != 0 || got == nil {
-		t.Errorf("clear details = %+v (%v), want a non-nil empty list", got, got)
-	}
-	if !strings.Contains(string(clear.Details), `"items":[]`) {
-		t.Errorf("clear details = %s, want an explicit empty array", clear.Details)
-	}
 }
 
 func TestTodoSeedRestoresState(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -334,7 +333,7 @@ func TestCloseThenUseFails(t *testing.T) {
 	if res.OK {
 		t.Errorf("read after Close OK = true, want failure")
 	}
-	if !strings.Contains(res.Error, "closed") && !strings.Contains(res.Error, "file already closed") {
-		t.Logf("read after Close error: %q", res.Error)
+	if res.Code == CodeOK || res.Error == "" {
+		t.Errorf("read after Close = code=%s error=%q, want a failure result", res.Code, res.Error)
 	}
 }

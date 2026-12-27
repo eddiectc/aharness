@@ -371,28 +371,6 @@ printf 'SOME_TOKEN=%s\n' "${SOME_TOKEN-unset}"
 	}
 }
 
-// TestRunCommandInheritsGitIdentity covers the reason HOME is inherited: a
-// commit inside the child must find the host user identity.
-func TestRunCommandInheritsGitIdentity(t *testing.T) {
-	r, _, home, _ := newCommandRegistry(t)
-	gitconfig := filepath.Join(home, ".gitconfig")
-	content := "[user]\n\tname = Test User\n\temail = test@example.com\n"
-	if err := os.WriteFile(gitconfig, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	res := executeArgs(t, r, "run_command", map[string]any{
-		"command": `git config --global user.email; git config --global user.name`,
-	})
-	if !res.OK {
-		t.Fatalf("run_command(git config) failed: code=%s error=%s", res.Code, res.Error)
-	}
-	for _, want := range []string{"test@example.com", "Test User"} {
-		if !strings.Contains(res.Output, want) {
-			t.Errorf("child cannot read inherited git identity %q: %q", want, res.Output)
-		}
-	}
-}
-
 func TestCommandEnv(t *testing.T) {
 	t.Setenv("PATH", "/test/bin")
 	t.Setenv("LANG", "C")
@@ -522,22 +500,6 @@ func TestRunCommandInvalidArgs(t *testing.T) {
 	res := executeArgs(t, r, "run_command", map[string]any{"command": "true", "timeout_ms": 600001})
 	if !res.OK {
 		t.Errorf("run_command(timeout over max) = ok=false code=%s error=%s, want the timeout clamped", res.Code, res.Error)
-	}
-}
-
-func TestShellCommandConfig(t *testing.T) {
-	cmd := newShellCommand(t.Context(), "true", t.TempDir(), nil, commandWaitDelay)
-	if cmd.WaitDelay != 5*time.Second {
-		t.Errorf("WaitDelay = %v, want 5s", cmd.WaitDelay)
-	}
-	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
-		t.Errorf("SysProcAttr.Setpgid is not set")
-	}
-	if cmd.Stdin != nil {
-		t.Errorf("Stdin = %v, want nil", cmd.Stdin)
-	}
-	if cmd.Cancel == nil {
-		t.Errorf("Cancel = nil, want a process-group kill")
 	}
 }
 

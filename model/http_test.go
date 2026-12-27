@@ -524,48 +524,36 @@ func TestWithUserAgent(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name+" override", func(t *testing.T) {
-			var got string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got = r.Header.Get("User-Agent")
-				serveJSON(t, w, http.StatusOK, tc.body)
-			}))
-			defer srv.Close()
-			adapter := tc.new(srv.URL)
-			switch a := adapter.(type) {
-			case *OpenAIChat:
-				adapter = a.WithUserAgent("acode/1.0.0")
-			case *OpenAIResponses:
-				adapter = a.WithUserAgent("acode/1.0.0")
-			}
-			if _, err := adapter.Complete(context.Background(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
-				t.Fatalf("Complete: %v", err)
-			}
-			if got != "acode/1.0.0" {
-				t.Errorf("User-Agent = %q, want acode/1.0.0", got)
-			}
-		})
-		t.Run(tc.name+" empty", func(t *testing.T) {
-			var got string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got = r.Header.Get("User-Agent")
-				serveJSON(t, w, http.StatusOK, tc.body)
-			}))
-			defer srv.Close()
-			adapter := tc.new(srv.URL)
-			switch a := adapter.(type) {
-			case *OpenAIChat:
-				adapter = a.WithUserAgent("")
-			case *OpenAIResponses:
-				adapter = a.WithUserAgent("")
-			}
-			if _, err := adapter.Complete(context.Background(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
-				t.Fatalf("Complete: %v", err)
-			}
-			if want := testVersion; got != want {
-				t.Errorf("User-Agent = %q, want %q", got, want)
-			}
-		})
+		for _, ua := range []struct {
+			name string
+			set  string
+			want string
+		}{
+			{name: "override", set: "acode/1.0.0", want: "acode/1.0.0"},
+			{name: "empty", set: "", want: testVersion},
+		} {
+			t.Run(tc.name+" "+ua.name, func(t *testing.T) {
+				var got string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					got = r.Header.Get("User-Agent")
+					serveJSON(t, w, http.StatusOK, tc.body)
+				}))
+				t.Cleanup(srv.Close)
+				adapter := tc.new(srv.URL)
+				switch a := adapter.(type) {
+				case *OpenAIChat:
+					adapter = a.WithUserAgent(ua.set)
+				case *OpenAIResponses:
+					adapter = a.WithUserAgent(ua.set)
+				}
+				if _, err := adapter.Complete(t.Context(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
+					t.Fatalf("Complete: %v", err)
+				}
+				if got != ua.want {
+					t.Errorf("User-Agent = %q, want %q", got, ua.want)
+				}
+			})
+		}
 	}
 }
 
