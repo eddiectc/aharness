@@ -9,8 +9,10 @@
 The SDK is tested at four layers: unit, integration, fuzz, and manual smoke.
 Every automated layer is deterministic: no real network, no `time.Sleep`-based
 waiting, no dependence on the host terminal, and no shared state outside
-`t.TempDir` and `testing/synctest`. The first-party coding agent, acode, tests
-its CLI/TUI surfaces separately against this SDK.
+`t.TempDir` and `testing/synctest`. Test design rules - fixtures, assertions,
+concurrency, and suite speed - are in [coding standard §7](coding-standard.md#7-testing).
+The first-party coding agent, acode, tests its CLI/TUI surfaces separately
+against this SDK.
 
 ## 1. Unit tests
 
