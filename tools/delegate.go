@@ -177,7 +177,7 @@ func ParseDelegateDetails(raw []byte) (DelegateDetails, bool) {
 		return DelegateDetails{}, false
 	}
 	var details DelegateDetails
-	if err := jsonv2.Unmarshal(raw, &details); err != nil {
+	if err := jsonv2.Unmarshal(raw, &details, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return DelegateDetails{}, false
 	}
 	return details, true
