@@ -13,19 +13,21 @@ import (
 )
 
 // tinyPNG is a 1x1 PNG; the wire tests only care that the bytes survive base64.
-var tinyPNG = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82")
+func tinyPNG() []byte {
+	return []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82")
+}
 
 // captureChatPayload returns the decoded raw request body captured by a fake
 // provider that answers with a minimal completion.
 func captureChatPayload(t *testing.T, req Request) []byte {
 	t.Helper()
-	var captured []byte
+	captured := make(chan []byte, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body := make([]byte, r.ContentLength)
-		if _, err := r.Body.Read(body); err != nil && err.Error() != "EOF" {
-			t.Errorf("read request body: %v", err)
+		body, ok := readRequestBody(t, r)
+		if !ok {
+			return
 		}
-		captured = body
+		captured <- body
 		serveJSON(t, w, http.StatusOK, `{
 			"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
 			"usage": {"prompt_tokens": 1, "completion_tokens": 1}
@@ -37,7 +39,7 @@ func captureChatPayload(t *testing.T, req Request) []byte {
 	if _, err := adapter.Complete(t.Context(), req); err != nil {
 		t.Fatalf("Complete() error = %v", err)
 	}
-	return captured
+	return <-captured
 }
 
 func TestOpenAIChatToolImageWire(t *testing.T) {
@@ -54,7 +56,7 @@ func TestOpenAIChatToolImageWire(t *testing.T) {
 				Name:       "read_image",
 				Content:    "a.png: image/png 1x1 (0 KiB, passthrough)",
 				Images: []ImagePart{{
-					MediaType: MediaTypePNG, Data: tinyPNG, Width: 1, Height: 1,
+					MediaType: MediaTypePNG, Data: tinyPNG(), Width: 1, Height: 1,
 				}},
 			},
 		},
@@ -108,7 +110,7 @@ func TestOpenAIChatToolImageWire(t *testing.T) {
 	if parts[1].Type != "image_url" {
 		t.Errorf("parts[1].type = %q, want image_url", parts[1].Type)
 	}
-	wantURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(tinyPNG)
+	wantURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(tinyPNG())
 	if parts[1].ImageURL.URL != wantURL {
 		t.Errorf("image url does not round-trip the bytes")
 	}
@@ -152,7 +154,7 @@ func TestOpenAIResponsesToolImageWire(t *testing.T) {
 			Role:       RoleTool,
 			ToolCallID: "call_1",
 			Content:    "a.png: image/png 1x1",
-			Images:     []ImagePart{{MediaType: MediaTypePNG, Data: tinyPNG, Width: 1, Height: 1}},
+			Images:     []ImagePart{{MediaType: MediaTypePNG, Data: tinyPNG(), Width: 1, Height: 1}},
 		}},
 	}); err != nil {
 		t.Fatalf("Complete() error = %v", err)

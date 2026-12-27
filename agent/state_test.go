@@ -12,32 +12,6 @@ import (
 	"github.com/eddiectc/aharness/tools"
 )
 
-func TestStateTotalUsage(t *testing.T) {
-	state := State{
-		Usage: model.Usage{
-			InputTokens: 10, OutputTokens: 5,
-			CachedInputTokens: 4, CacheWriteInputTokens: 2,
-			ReasoningOutputTokens: 1, Reported: true,
-		},
-		SubagentUsage: model.Usage{
-			InputTokens: 3, OutputTokens: 2,
-			CachedInputTokens: 1, CacheWriteInputTokens: 1,
-			ReasoningOutputTokens: 1, Reported: true,
-		},
-	}
-	want := model.Usage{
-		InputTokens: 13, OutputTokens: 7,
-		CachedInputTokens: 5, CacheWriteInputTokens: 3,
-		ReasoningOutputTokens: 2, Reported: true,
-	}
-	if total := state.TotalUsage(); total != want {
-		t.Fatalf("TotalUsage = %+v, want %+v", total, want)
-	}
-	if state.Usage.InputTokens != 10 || state.SubagentUsage.InputTokens != 3 {
-		t.Fatal("TotalUsage mutated the state")
-	}
-}
-
 func TestInspectFoldsEveryUsageField(t *testing.T) {
 	first := model.Usage{
 		InputTokens: 1000, OutputTokens: 30,

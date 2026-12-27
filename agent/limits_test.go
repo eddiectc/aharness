@@ -47,12 +47,3 @@ func TestNewLimits(t *testing.T) {
 		})
 	}
 }
-
-func TestLimitsMaxOutputSet(t *testing.T) {
-	if (Limits{}).MaxOutputSet() {
-		t.Fatal("zero output reported as set")
-	}
-	if !(Limits{MaxOutputTokens: 1}).MaxOutputSet() {
-		t.Fatal("positive output reported as unset")
-	}
-}

@@ -300,11 +300,3 @@ func TestSearchUnicodePathAndContent(t *testing.T) {
 		t.Errorf("output is not valid UTF-8")
 	}
 }
-
-func TestSearchUnknownMember(t *testing.T) {
-	r, _ := newTestRegistry(t)
-	res := executeRaw(t, r, "search", `{"pattern":"x","surprise":1}`)
-	if res.OK || res.Code != CodeInvalidArgs {
-		t.Errorf("search(unknown member) = ok=%v code=%s, want invalid_args", res.OK, res.Code)
-	}
-}

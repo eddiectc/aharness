@@ -218,6 +218,7 @@ func TestGenerateImageCountAndReferencesMultipart(t *testing.T) {
 
 func TestGenerateImageSingleReferenceUsesImageField(t *testing.T) {
 	ref := solidPNG(t, 16, 16)
+	envelope := imageEnvelope(solidPNG(t, 8, 8))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || mediaType != "multipart/form-data" {
@@ -240,7 +241,7 @@ func TestGenerateImageSingleReferenceUsesImageField(t *testing.T) {
 		if field != "image" {
 			t.Errorf("single reference field = %q, want image", field)
 		}
-		_, _ = io.WriteString(w, imageEnvelope(solidPNG(t, 8, 8)))
+		_, _ = io.WriteString(w, envelope)
 	}))
 	t.Cleanup(server.Close)
 
@@ -290,8 +291,9 @@ func TestGenerateImageNormalizesGIFToReadableJPEG(t *testing.T) {
 }
 
 func TestGenerateImageFewerReturnedThanRequested(t *testing.T) {
+	envelope := imageEnvelope(solidPNG(t, 8, 8))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, imageEnvelope(solidPNG(t, 8, 8)))
+		_, _ = io.WriteString(w, envelope)
 	}))
 	t.Cleanup(server.Close)
 
@@ -427,10 +429,11 @@ func TestGenerateImageInvalidArgs(t *testing.T) {
 }
 
 func TestGenerateImagePathContainment(t *testing.T) {
+	envelope := imageEnvelope(solidPNG(t, 8, 8))
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = io.WriteString(w, imageEnvelope(solidPNG(t, 8, 8)))
+		_, _ = io.WriteString(w, envelope)
 	}))
 	t.Cleanup(server.Close)
 
@@ -665,6 +668,7 @@ func TestGenerateImageUnauthorizedWithoutKey(t *testing.T) {
 }
 
 func TestGenerateImageDoesNotFollowRedirect(t *testing.T) {
+	envelope := imageEnvelope(solidPNG(t, 8, 8))
 	var targetHits atomic.Int32
 	var leakedKey atomic.Bool
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -672,7 +676,7 @@ func TestGenerateImageDoesNotFollowRedirect(t *testing.T) {
 		if r.Header.Get("Authorization") != "" {
 			leakedKey.Store(true)
 		}
-		_, _ = io.WriteString(w, imageEnvelope(solidPNG(t, 8, 8)))
+		_, _ = io.WriteString(w, envelope)
 	}))
 	t.Cleanup(target.Close)
 	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -765,8 +769,9 @@ func TestGenerateImageInvalidConfigurationFailsClosed(t *testing.T) {
 }
 
 func TestGenerateImageDetailsShape(t *testing.T) {
+	envelope := imageEnvelope(solidJPEG(t, 24, 20))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, imageEnvelope(solidJPEG(t, 24, 20)))
+		_, _ = io.WriteString(w, envelope)
 	}))
 	t.Cleanup(server.Close)
 	r, _ := newGenerateImageRegistry(t, server.URL, Options{})

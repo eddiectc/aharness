@@ -264,6 +264,20 @@ cmd.WaitDelay = 5 * time.Second
   processes. Coverage is a diagnostic, not a merge gate.
 - Do not write tests for wiring, forwarding, trivial getters, or incidental
   defaults. Test behavior, boundaries, invariants, errors, and transitions.
+- Build the smallest fixture that crosses the boundary under test: a cap plus
+  one, not a production-sized image, buffer, or file. Share an expensive
+  immutable fixture with `sync.OnceValues`.
+- Every assertion MUST be able to fail. No logging-only failure path, and no
+  assertion that would still pass on an accepted invalid result. Call `t.Fatal`
+  or `t.Fatalf` only from the test goroutine, never from an HTTP handler or a
+  tool.
+- Synchronize concurrency tests with channels, barriers, or `synctest.Wait`,
+  never with a sleep that widens a race window. Track a maximum through the
+  same atomic operation or a mutex, not a separate load and store.
+- One test per behavior at the layer that owns it. Merge near-duplicates into
+  table cases and keep the assertion that fails when the behavior regresses.
+- Keep the `-race` suite fast. A test that takes seconds MUST justify the cost
+  in a comment; shrink the fixture or use fake time instead.
 
 ## 8. Tooling and review gates
 

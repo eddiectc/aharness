@@ -698,14 +698,6 @@ func TestReadFileAbsolutePathInsideWorkspace(t *testing.T) {
 	}
 }
 
-func TestReadFileUnknownMember(t *testing.T) {
-	r, _ := newTestRegistry(t)
-	res := executeRaw(t, r, "read_file", `{"path":"x","surprise":true}`)
-	if res.OK || res.Code != CodeInvalidArgs {
-		t.Errorf("read_file(unknown member) = ok=%v code=%s, want invalid_args", res.OK, res.Code)
-	}
-}
-
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]

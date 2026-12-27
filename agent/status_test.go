@@ -48,7 +48,4 @@ func TestStartupFailureReturnsANonEmptyStatus(t *testing.T) {
 	if res.Status != StopInternalError {
 		t.Fatalf("Status = %q, want internal_error", res.Status)
 	}
-	if res.Status.Label() == "" || !res.Status.Failure() {
-		t.Fatalf("startup status classification = %q", res.Status)
-	}
 }

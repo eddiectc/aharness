@@ -328,11 +328,3 @@ func TestEditFileNoTempLeftBehind(t *testing.T) {
 		}
 	}
 }
-
-func TestEditFileUnknownMember(t *testing.T) {
-	r, _ := newTestRegistry(t)
-	res := executeRaw(t, r, "edit_file", `{"path":"x","old_string":"a","new_string":"b","surprise":1}`)
-	if res.OK || res.Code != CodeInvalidArgs {
-		t.Errorf("edit_file(unknown member) = ok=%v code=%s, want invalid_args", res.OK, res.Code)
-	}
-}

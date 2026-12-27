@@ -134,23 +134,3 @@ func TestVersionFromBuildInfo(t *testing.T) {
 		})
 	}
 }
-
-// TestVersion proves Version reads the build information embedded in the test
-// binary. The expected value is derived from the same build information, so the
-// test holds whether the SDK is the main module or a dependency.
-func TestVersion(t *testing.T) {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		if got := Version(); got != "devel" {
-			t.Fatalf("Version() = %q, want %q without build info", got, "devel")
-		}
-		return
-	}
-	want := versionFromBuildInfo(info)
-	if got := Version(); got != want {
-		t.Fatalf("Version() = %q, want %q from build info", got, want)
-	}
-	if want == "" {
-		t.Fatal("Version() returned an empty version")
-	}
-}

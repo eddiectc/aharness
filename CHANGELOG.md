@@ -8,6 +8,13 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `tools.ParseDelegateDetails` rejects a recorded payload with unknown
+  members, matching `ParseTodoDetails` and the documented contract that a
+  malformed or foreign payload is reported as absent instead of decoded as
+  empty details.
+
 ## [v0.16.0] - 2026-12-24
 
 This is a minor release before `v1.0.0` that raises the `delegate` fan-out

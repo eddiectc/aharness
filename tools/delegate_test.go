@@ -537,10 +537,14 @@ func TestParseDelegateArgsIsStrict(t *testing.T) {
 }
 
 func TestDelegateParseDetailsIgnoresForeignPayloads(t *testing.T) {
-	for _, raw := range []string{"", "not json", `{"items":[]}`, `{"tasks":null}`} {
-		if details, ok := ParseDelegateDetails([]byte(raw)); ok && len(details.Tasks) > 0 {
-			t.Fatalf("ParseDelegateDetails(%q) = %+v", raw, details)
+	for _, raw := range []string{"", "not json", `{"items":[]}`} {
+		if details, ok := ParseDelegateDetails([]byte(raw)); ok {
+			t.Fatalf("ParseDelegateDetails(%q) = %+v, want rejected", raw, details)
 		}
+	}
+	details, ok := ParseDelegateDetails([]byte(`{"tasks":null}`))
+	if !ok || len(details.Tasks) != 0 {
+		t.Fatalf("ParseDelegateDetails(empty tasks) = %+v, %v; want an empty task list", details, ok)
 	}
 }
 

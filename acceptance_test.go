@@ -3,10 +3,7 @@ package aharness_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/eddiectc/aharness"
 )
@@ -24,7 +21,6 @@ func deterministicTool(name, description string, safe bool) aharness.Tool {
 }
 
 func TestResearchAcceptanceShape(t *testing.T) {
-	called := 0
 	tools := &aharness.ToolsConfig{
 		Disable: []aharness.ToolName{aharness.ToolRunCommand, aharness.ToolEditFile},
 		Extra: []aharness.Tool{
@@ -99,91 +95,5 @@ func TestResearchAcceptanceShape(t *testing.T) {
 		if enabled[want] {
 			t.Fatalf("disabled tool %q is in the grant", want)
 		}
-	}
-	called++
-	_ = called
-}
-
-// renderTranscript is the UI-contract renderer: it builds a transcript from
-// Events and Result alone.
-type transcript struct {
-	text     strings.Builder
-	tools    []string
-	todos    []string
-	children []string
-	usage    aharness.Usage
-	cost     int64
-	status   aharness.StopReason
-}
-
-func renderTranscript(events []aharness.Event, result aharness.Result) transcript {
-	var out transcript
-	for _, ev := range events {
-		switch ev := ev.(type) {
-		case aharness.TextDelta:
-			out.text.WriteString(ev.Text)
-		case aharness.ResponseCompleted:
-			if ev.Text != "" {
-				out.text.WriteString(ev.Text)
-			}
-		case aharness.ToolCompleted:
-			out.tools = append(out.tools, fmt.Sprintf("%s:%s", ev.Name, ev.Code))
-			if len(ev.Details) > 0 {
-				var details struct {
-					Items []struct {
-						Content string `json:"content"`
-						Status  string `json:"status"`
-					} `json:"items"`
-				}
-				if json.Unmarshal(ev.Details, &details) == nil {
-					for _, item := range details.Items {
-						out.todos = append(out.todos, item.Status+" "+item.Content)
-					}
-				}
-			}
-		case aharness.SubagentStarted:
-			out.children = append(out.children, ev.Agent+"->"+ev.ChildSession)
-		case aharness.SubagentFinished:
-			out.children = append(out.children, ev.Agent+"="+ev.Status)
-		}
-	}
-	out.usage = result.RunUsage
-	out.cost = result.RunCostMicroUSD
-	out.status = result.Status
-	return out
-}
-
-func TestPublicTranscriptRendererNeedsOnlyEventsAndResult(t *testing.T) {
-	now := time.Now()
-	details := json.RawMessage(`{"items":[{"content":"collect data","status":"completed"},{"content":"write report","status":"in_progress"}]}`)
-	events := []aharness.Event{
-		aharness.RunStarted{Time: now, Session: "s", Model: "m"},
-		aharness.ResponseCompleted{Time: now, Session: "s", Text: "analysis done"},
-		aharness.ToolCompleted{Time: now, Session: "s", Name: "todo", OK: true, Code: "ok", Details: details},
-		aharness.SubagentStarted{Time: now, Session: "s", Agent: "reviewer", ChildSession: "c1"},
-		aharness.SubagentFinished{Time: now, Session: "s", Agent: "reviewer", ChildSession: "c1", Status: "completed"},
-	}
-	result := aharness.Result{
-		Status:          aharness.StopCompleted,
-		Session:         "s",
-		FinalText:       "analysis done",
-		RunUsage:        aharness.Usage{InputTokens: 10, OutputTokens: 5, Reported: true},
-		RunCostMicroUSD: 1234,
-	}
-	out := renderTranscript(events, result)
-	if out.text.String() != "analysis done" {
-		t.Fatalf("text = %q", out.text.String())
-	}
-	if len(out.tools) != 1 || out.tools[0] != "todo:ok" {
-		t.Fatalf("tools = %v", out.tools)
-	}
-	if len(out.todos) != 2 || out.todos[1] != "in_progress write report" {
-		t.Fatalf("todos = %v", out.todos)
-	}
-	if len(out.children) != 2 {
-		t.Fatalf("children = %v", out.children)
-	}
-	if out.usage.Total() != 15 || out.cost != 1234 || out.status != aharness.StopCompleted {
-		t.Fatalf("accounting = %+v", out)
 	}
 }

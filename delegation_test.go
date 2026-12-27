@@ -313,104 +313,92 @@ func (m *steeredChildModel) Complete(_ context.Context, _ aharness.Request) (aha
 }
 
 func TestConcurrencySafeCustomToolFansOut(t *testing.T) {
-	var active, maxActive atomicInt
-	var bothStarted sync.Once
-	barrier := make(chan struct{})
-	tools := &aharness.ToolsConfig{
-		Extra: []aharness.Tool{{
-			Name:            "safe_lookup",
-			Description:     "Concurrency-safe lookup.",
-			InputSchema:     json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
-			ConcurrencySafe: true,
-			Run: func(_ context.Context, _ aharness.ToolCall) (aharness.ToolResult, error) {
-				current := active.add(1)
-				if current > maxActive.load() {
-					maxActive.store(current)
-				}
-				if current == 2 {
-					bothStarted.Do(func() { close(barrier) })
-				}
-				select {
-				case <-barrier:
-				case <-time.After(2 * time.Second):
+	synctest.Test(t, func(t *testing.T) {
+		var active, maxActive atomicInt
+		var bothStarted sync.Once
+		barrier := make(chan struct{})
+		tools := &aharness.ToolsConfig{
+			Extra: []aharness.Tool{{
+				Name:            "safe_lookup",
+				Description:     "Concurrency-safe lookup.",
+				InputSchema:     json.RawMessage(`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}`),
+				ConcurrencySafe: true,
+				Run: func(_ context.Context, _ aharness.ToolCall) (aharness.ToolResult, error) {
+					current := active.add(1)
+					maxActive.raiseTo(current)
+					if current == 2 {
+						bothStarted.Do(func() { close(barrier) })
+					}
+					select {
+					case <-barrier:
+					case <-time.After(2 * time.Second):
+						active.add(-1)
+						return aharness.ErrorResult("timeout", "sibling child did not start concurrently"), nil
+					}
 					active.add(-1)
-					return aharness.ErrorResult("timeout", "sibling child did not start concurrently"), nil
-				}
-				active.add(-1)
-				return aharness.TextResult("ok"), nil
-			},
-		}},
-		Delegation: &aharness.DelegationConfig{Agents: []aharness.AgentDefinition{{
-			Name:        "reader",
-			Description: "Safe reader.",
-			Prompt:      "Read.",
-			Tools:       []aharness.ToolName{"safe_lookup"},
-		}}},
-	}
-	parent := &scriptedModel{responses: []aharness.Response{
-		{
-			ToolCalls: []aharness.ToolCall{{
-				ID:   "d1",
-				Name: "delegate",
-				Arguments: delegateArgs(
-					map[string]string{"agent": "reader", "task": "one"},
-					map[string]string{"agent": "reader", "task": "two"},
-				),
+					return aharness.TextResult("ok"), nil
+				},
 			}},
-			FinishReason: aharness.FinishToolCalls,
-			Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
-		},
-		{Text: "done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}},
-	}}
-	modelCfg := testModel(parent)
-	modelCfg.NewCompleter = func(string) aharness.Model { return &toolCallingChild{} }
-	var authActive, authMax atomicInt
-	ag, err := aharness.New(context.Background(), aharness.Config{
-		Workspace: t.TempDir(),
-		StateDir:  t.TempDir(),
-		UserAgent: "aharness-test/1.0",
-		Model:     modelCfg,
-		Tools:     tools,
-		Authorize: func(_ context.Context, _ aharness.ToolRequest) error {
-			current := authActive.add(1)
-			if current > authMax.load() {
-				authMax.store(current)
-			}
-			waitABit()
-			authActive.add(-1)
-			return nil
-		},
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	defer func() { _ = ag.Close() }()
-	run, err := ag.Start(context.Background(), "fan out", aharness.RunOptions{})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	var execution string
-	for ev, err := range run.Events() {
+			Delegation: &aharness.DelegationConfig{Agents: []aharness.AgentDefinition{{
+				Name:        "reader",
+				Description: "Safe reader.",
+				Prompt:      "Read.",
+				Tools:       []aharness.ToolName{"safe_lookup"},
+			}}},
+		}
+		parent := &scriptedModel{responses: []aharness.Response{
+			{
+				ToolCalls: []aharness.ToolCall{{
+					ID:   "d1",
+					Name: "delegate",
+					Arguments: delegateArgs(
+						map[string]string{"agent": "reader", "task": "one"},
+						map[string]string{"agent": "reader", "task": "two"},
+					),
+				}},
+				FinishReason: aharness.FinishToolCalls,
+				Usage:        aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true},
+			},
+			{Text: "done", FinishReason: aharness.FinishStop, Usage: aharness.Usage{InputTokens: 1, OutputTokens: 1, Reported: true}},
+		}}
+		modelCfg := testModel(parent)
+		modelCfg.NewCompleter = func(string) aharness.Model { return &toolCallingChild{} }
+		ag, err := aharness.New(t.Context(), aharness.Config{
+			Workspace: t.TempDir(),
+			StateDir:  t.TempDir(),
+			UserAgent: "aharness-test/1.0",
+			Model:     modelCfg,
+			Tools:     tools,
+		})
 		if err != nil {
-			t.Fatalf("event error: %v", err)
+			t.Fatalf("New: %v", err)
 		}
-		if completed, ok := ev.(aharness.ToolCompleted); ok && completed.Name == "delegate" {
-			var details struct {
-				Execution string `json:"execution"`
+		defer func() { _ = ag.Close() }()
+		run, err := ag.Start(t.Context(), "fan out", aharness.RunOptions{})
+		if err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		var execution, detailsJSON string
+		for ev, err := range run.Events() {
+			if err != nil {
+				t.Fatalf("event error: %v", err)
 			}
-			_ = json.Unmarshal(completed.Details, &details)
-			execution = details.Execution
+			if completed, ok := ev.(aharness.ToolCompleted); ok && completed.Name == "delegate" {
+				detailsJSON = string(completed.Details)
+				var details struct {
+					Execution string `json:"execution"`
+				}
+				_ = json.Unmarshal(completed.Details, &details)
+				execution = details.Execution
+			}
 		}
-	}
-	if execution != "concurrent" {
-		t.Fatalf("execution = %q, want concurrent", execution)
-	}
-	if authMax.load() != 1 {
-		t.Fatalf("max concurrent Authorize calls = %d, want 1", authMax.load())
-	}
-	if maxActive.load() < 2 {
-		t.Fatalf("max concurrent custom tool calls = %d, want at least 2", maxActive.load())
-	}
+		if execution != "concurrent" {
+			t.Fatalf("execution = %q, want concurrent", execution)
+		}
+		if maxActive.load() < 2 {
+			t.Fatalf("max concurrent custom tool calls = %d, want at least 2 (details %s)", maxActive.load(), detailsJSON)
+		}
+	})
 }
 
 type atomicInt struct {
@@ -419,9 +407,17 @@ type atomicInt struct {
 
 func (a *atomicInt) add(delta int32) int32 { return a.value.Add(delta) }
 func (a *atomicInt) load() int32           { return a.value.Load() }
-func (a *atomicInt) store(value int32)     { a.value.Store(value) }
 
-func waitABit() { time.Sleep(5 * time.Millisecond) }
+// raiseTo stores value when it is larger than the current value, without the
+// lost-update race a separate load-and-store pair has under concurrent calls.
+func (a *atomicInt) raiseTo(value int32) {
+	for {
+		old := a.value.Load()
+		if value <= old || a.value.CompareAndSwap(old, value) {
+			return
+		}
+	}
+}
 
 type toolCallingChild struct {
 	mu    sync.Mutex

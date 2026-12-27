@@ -6,7 +6,6 @@ import (
 
 	"github.com/eddiectc/aharness/model"
 	"github.com/eddiectc/aharness/session"
-	"github.com/eddiectc/aharness/tools"
 )
 
 func testPricing() model.Pricing {
@@ -214,5 +213,3 @@ func TestStateNoResponsesCostComplete(t *testing.T) {
 		t.Error("CostComplete = false for a session with no responses, want true")
 	}
 }
-
-var _ = tools.Success

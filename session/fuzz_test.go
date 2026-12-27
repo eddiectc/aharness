@@ -15,11 +15,8 @@ func FuzzReadEvents(f *testing.F) {
 		if err != nil {
 			return
 		}
-		if stats.torn && stats.goodBytes < 0 {
-			t.Fatalf("negative good offset: %d", stats.goodBytes)
-		}
-		if stats.goodBytes > int64(len(data)) {
-			t.Fatalf("good offset %d exceeds input %d", stats.goodBytes, len(data))
+		if stats.goodBytes < 0 || stats.goodBytes > int64(len(data)) {
+			t.Fatalf("good offset %d outside input %d", stats.goodBytes, len(data))
 		}
 	})
 }

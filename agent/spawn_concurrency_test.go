@@ -23,6 +23,7 @@ func TestIsReadOnlyGrant(t *testing.T) {
 		{"nil means the full toolset", nil, false},
 		{"empty is not a grant", []string{}, false},
 		{"read_file and search", []string{"read_file", "search"}, true},
+		{"read_image", []string{"read_image"}, true},
 		{"web tools", []string{"web_search", "web_fetch"}, true},
 		{"mixed read-only", []string{"read_file", "search", "web_search", "web_fetch"}, true},
 		{"edit_file", []string{"read_file", "edit_file"}, false},

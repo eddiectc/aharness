@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -63,7 +64,6 @@ type fakeCatalogServer struct {
 	body           []byte
 	status         int
 	etag           string
-	delay          time.Duration
 	requests       int
 	ifNoneMatch    []string
 	authorizations []string
@@ -78,12 +78,9 @@ func (f *fakeCatalogServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.authorizations = append(f.authorizations, r.Header.Get("Authorization"))
 	f.userAgents = append(f.userAgents, r.Header.Get("User-Agent"))
 	f.accepts = append(f.accepts, r.Header.Get("Accept"))
-	body, status, etag, delay := f.body, f.status, f.etag, f.delay
+	body, status, etag := f.body, f.status, f.etag
 	f.mu.Unlock()
 
-	if delay > 0 {
-		time.Sleep(delay)
-	}
 	if etag != "" {
 		w.Header().Set("ETag", etag)
 	}
@@ -191,31 +188,6 @@ func marshalCache(t *testing.T, cached catalogCacheFile) []byte {
 		t.Fatalf("marshal cache: %v", err)
 	}
 	return data
-}
-
-func TestCatalogOptionsValidateMatchesConstructor(t *testing.T) {
-	cases := []struct {
-		name string
-		opts CatalogOptions
-	}{
-		{name: "valid default URL", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1"}},
-		{name: "valid explicit URL", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1", URL: "https://example.com/catalog.json"}},
-		{name: "loopback http", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1", URL: "http://127.0.0.1:8080/catalog.json"}},
-		{name: "missing state", opts: CatalogOptions{UserAgent: "host/1"}},
-		{name: "missing user agent", opts: CatalogOptions{StateDir: t.TempDir()}},
-		{name: "relative URL", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1", URL: "/catalog.json"}},
-		{name: "http non-loopback", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1", URL: "http://example.com/catalog.json"}},
-		{name: "user info", opts: CatalogOptions{StateDir: t.TempDir(), UserAgent: "host/1", URL: "https://user:pass@example.com/catalog.json"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			validateErr := tc.opts.Validate()
-			_, sourceErr := NewModelsDevSource(tc.opts)
-			if (validateErr == nil) != (sourceErr == nil) {
-				t.Fatalf("Validate = %v, constructor = %v", validateErr, sourceErr)
-			}
-		})
-	}
 }
 
 func TestValidateCatalogURL(t *testing.T) {
@@ -795,16 +767,6 @@ func TestCatalogSourceFreshCacheSkipsHTTP(t *testing.T) {
 	}
 }
 
-func TestCatalogSourceRequiresUserAgent(t *testing.T) {
-	if _, err := NewModelsDevSource(CatalogOptions{
-		URL:      "https://models.dev/api.json",
-		StateDir: t.TempDir(),
-		Now:      newFakeClock().Now,
-	}); err == nil || !strings.Contains(err.Error(), "user agent") {
-		t.Fatalf("NewModelsDevSource error = %v, want missing user agent", err)
-	}
-}
-
 func TestCatalogSourceStaleConditional304(t *testing.T) {
 	fixture := readCatalogFixture(t)
 	fake, server := startCatalogServer(t, fixture)
@@ -1026,24 +988,27 @@ func TestCatalogSourceNoCacheFailures(t *testing.T) {
 }
 
 func TestCatalogSourceTimeout(t *testing.T) {
-	fixture := readCatalogFixture(t)
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(100 * time.Millisecond)
-		_, _ = w.Write(fixture)
-	}))
-	t.Cleanup(slow.Close)
+	synctest.Test(t, func(t *testing.T) {
+		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(time.Second):
+				_, _ = w.Write([]byte("{}"))
+			}
+		}))
+		opts := catalogOptions("http://127.0.0.1:1/api.json", t.TempDir(), newFakeClock())
+		opts.Timeout = 10 * time.Millisecond
+		opts.Client = server.Client()
+		source := newCatalogSource(t, opts)
 
-	opts := catalogOptions(slow.URL, t.TempDir(), newFakeClock())
-	opts.Timeout = 10 * time.Millisecond
-	source := newCatalogSource(t, opts)
-
-	_, err := source.Load(t.Context(), testProvider)
-	if !errors.Is(err, ErrCatalogUnavailable) {
-		t.Fatalf("Load error = %v, want %v", err, ErrCatalogUnavailable)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("Load error = %v, want context deadline exceeded", err)
-	}
+		_, err := source.Load(t.Context(), testProvider)
+		if !errors.Is(err, ErrCatalogUnavailable) {
+			t.Fatalf("Load error = %v, want %v", err, ErrCatalogUnavailable)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Load error = %v, want context deadline exceeded", err)
+		}
+	})
 }
 
 func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {

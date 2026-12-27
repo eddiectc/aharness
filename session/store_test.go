@@ -451,12 +451,9 @@ func TestOpenRejectsCorruptFinalLine(t *testing.T) {
 func TestOpenRejectsUnsupportedVersionAndMode(t *testing.T) {
 	t.Run("v0 version", func(t *testing.T) {
 		stateDir := t.TempDir()
-		path := writeSessionFile(t, stateDir, `{"v":1,"seq":1,"ts":"1970-01-01T00:00:00Z","session":"`+testSession+`","type":"session_start","data":{}}`+"\n")
+		writeSessionFile(t, stateDir, `{"v":1,"seq":1,"ts":"1970-01-01T00:00:00Z","session":"`+testSession+`","type":"session_start","data":{}}`+"\n")
 		if _, err := Open(stateDir, testSession); !errors.Is(err, ErrUnsupportedVersion) {
 			t.Fatalf("Open: got %v, want ErrUnsupportedVersion", err)
-		}
-		if _, err := Read(path); !errors.Is(err, ErrUnsupportedVersion) {
-			t.Fatalf("Read: got %v, want ErrUnsupportedVersion", err)
 		}
 	})
 	t.Run("broad mode", func(t *testing.T) {

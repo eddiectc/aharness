@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/base64"
 	"encoding/binary"
 	"hash/crc32"
@@ -76,9 +77,7 @@ func undecodablePNG(t *testing.T, w, h int) []byte {
 	return out
 }
 
-// flatPNG encodes a valid solid w x h PNG. A flat over-bound image stays
-// small, so the fixture proves the pixel bound itself rejects it, not a
-// decode failure.
+// flatPNG encodes a valid solid w x h PNG.
 func flatPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	img := stdimage.NewRGBA(stdimage.Rect(0, 0, w, h))
@@ -93,6 +92,49 @@ func flatPNG(t *testing.T, w, h int) []byte {
 		t.Fatalf("encode png: %v", err)
 	}
 	return buf.Bytes()
+}
+
+// oversizedPNG writes a valid 1-bit grayscale w x h PNG directly. A solid
+// over-bound image built with image/png would still allocate and filter every
+// pixel; streaming one repeated row keeps the fixture cheap while a full
+// decoder would accept it, so the pixel bound is what rejects it.
+func oversizedPNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	if w%8 != 0 {
+		t.Fatalf("oversizedPNG width %d is not byte-aligned", w)
+	}
+	row := make([]byte, 1+w/8) // filter byte 0 plus packed pixels
+	var idat bytes.Buffer
+	zw := zlib.NewWriter(&idat)
+	for range h {
+		if _, err := zw.Write(row); err != nil {
+			t.Fatalf("compress png row: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close png stream: %v", err)
+	}
+	var out bytes.Buffer
+	out.WriteString("\x89PNG\r\n\x1a\n")
+	chunk := func(typ string, data []byte) {
+		var n [4]byte
+		binary.BigEndian.PutUint32(n[:], uint32(len(data)))
+		out.Write(n[:])
+		out.WriteString(typ)
+		out.Write(data)
+		var sum [4]byte
+		binary.BigEndian.PutUint32(sum[:], crc32.ChecksumIEEE(append([]byte(typ), data...)))
+		out.Write(sum[:])
+	}
+	var ihdr [13]byte
+	binary.BigEndian.PutUint32(ihdr[0:4], uint32(w))
+	binary.BigEndian.PutUint32(ihdr[4:8], uint32(h))
+	ihdr[8] = 1 // bit depth
+	ihdr[9] = 0 // grayscale
+	chunk("IHDR", ihdr[:])
+	chunk("IDAT", idat.Bytes())
+	chunk("IEND", nil)
+	return out.Bytes()
 }
 
 func encodedJPEG(t *testing.T, w, h int) []byte {
@@ -204,7 +246,7 @@ func TestProjectElidesUndecodableRecordedImage(t *testing.T) {
 		{"truncated jpeg", recordedImage(t, model.MediaTypeJPEG, jpegSrc[:len(jpegSrc)*9/10], 64, 48), true},
 		{"png bytes recorded as jpeg", recordedImage(t, model.MediaTypeJPEG, pngSrc, 4, 2), false},
 		{"png recorded at wrong dimensions", recordedImage(t, model.MediaTypePNG, pngSrc, 3, 2), false},
-		{"png over the decode pixel bound", recordedImage(t, model.MediaTypePNG, flatPNG(t, 4096, 4096), 4096, 4096), false},
+		{"png over the decode pixel bound", recordedImage(t, model.MediaTypePNG, oversizedPNG(t, 4096, 3907), 4096, 3907), false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,22 +293,21 @@ func TestProjectElidesUndecodableRecordedImage(t *testing.T) {
 }
 
 func TestProjectElidesOldImages(t *testing.T) {
-	raw := encodedPNG(t, 2048, 976)
+	raw := flatPNG(t, 320, 320)
 	events := []session.Event{
 		startEvent(t, "/workspace/project"),
 		newTestEvent(t, session.TypeUserMessage, 0, string(model.RoleUser), userMessageData{Text: "task", Source: "-task"}),
 	}
-	// A delivered-size image costs 2590 estimated tokens, so the target binds.
-	events = imageToolTurn(t, events, 1, "call_img", []toolImageData{recordedImage(t, model.MediaTypePNG, raw, 2048, 976)})
+	events = imageToolTurn(t, events, 1, "call_img", []toolImageData{recordedImage(t, model.MediaTypePNG, raw, 320, 320)})
 	// Five more turns push the image outside the retained window.
 	for turn := 2; turn <= 6; turn++ {
 		events = append(events, newTestEvent(t, session.TypeModelResponse, turn, string(model.RoleAssistant), modelResponseData{
 			Text: "done", FinishReason: model.FinishStop, Usage: model.Usage{InputTokens: 1, OutputTokens: 1},
 		}))
 	}
-	// The image alone costs 2590 estimated tokens, so a 1000-token target forces
-	// it out while the remaining text still fits.
-	proj, err := Project(events, Limits{MaxInputTokens: 1000, CompactionTarget: 1000})
+	// A 320x320 image costs 144 estimated tokens; the 800-token target forces it
+	// out while the 714-token text remainder still fits.
+	proj, err := Project(events, Limits{MaxInputTokens: 1000, CompactionTarget: 800})
 	if err != nil {
 		t.Fatalf("Project: %v", err)
 	}
@@ -286,7 +327,7 @@ func TestProjectElidesOldImages(t *testing.T) {
 func TestEstimateTokensCountsImages(t *testing.T) {
 	text := []model.Message{{Role: model.RoleTool, Content: "ok"}}
 	withImage := []model.Message{{Role: model.RoleTool, Content: "ok", Images: []model.ImagePart{
-		{MediaType: model.MediaTypePNG, Data: make([]byte, 1<<20), Width: 2048, Height: 976},
+		{MediaType: model.MediaTypePNG, Data: []byte("x"), Width: 2048, Height: 976},
 	}}}
 	textOnly := estimateTokens(text, 0)
 	imageAware := estimateTokens(withImage, 0)
@@ -308,14 +349,5 @@ func TestLoggableMessagesDropImages(t *testing.T) {
 	}
 	if len(out[0].Images) != 0 {
 		t.Errorf("logged message kept %d image(s)", len(out[0].Images))
-	}
-}
-
-func TestReadImageIsReadOnly(t *testing.T) {
-	if !isReadOnlyTool("read_image") {
-		t.Error("read_image is not treated as read-only, so delegation would serialize")
-	}
-	if !isReadOnlyGrant([]string{"read_file", "read_image"}) {
-		t.Error("a read_file,read_image grant is not read-only")
 	}
 }
