@@ -21,7 +21,8 @@ changes are called out under **Changed** and **Removed**.
   `thought` parts and `thoughtSignature` in provider order before the matching
   tool call. Catalog discovery maps `@ai-sdk/google` / `generate-content`
   entries to the native `gemini` dialect and derives the `/models/<id>` route;
-  an explicit `ModelSpec.BaseURL` override still wins. No session schema,
+  an explicit `ModelSpec.BaseURL` override still wins, and the catalog cache
+  version advances to 4 so older fresh caches refetch. No session schema,
   prompt, tool grant, projection, or concurrency contract changed, and
   `go.mod` is unchanged. The real-provider smoke against the hosted Gemini
   route is pending; fake-provider tests cover mapping and continuation.

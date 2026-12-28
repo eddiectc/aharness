@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	catalogCacheVersion    = 3
+	catalogCacheVersion    = 4
 	maxCatalogModelIDBytes = 256
 	catalogCacheFileMode   = 0o600
 	catalogCacheDirMode    = 0o700

@@ -392,9 +392,9 @@ native provider that already has one, the adapter MUST:
   provider that needs continuation across runs changes the durable-reasoning
   contract instead of extending the adapter cache.
 
-The native Gemini adapter ships and applies this checklist to its `thought`
-parts and `thoughtSignature` replay, requesting `includeThoughts` and replaying
-cached native model parts in provider order. Anthropic models remain
-translated through the Chat adapter, and the gateway owns the Anthropic
+The native Gemini adapter applies this checklist to its `thought` parts and
+`thoughtSignature` replay, requesting `includeThoughts` and replaying cached
+native model parts in provider order; its hosted smoke is still pending.
+Anthropic models remain translated through the Chat adapter, and the gateway owns the Anthropic
 signature round trip; a native Anthropic adapter applies the checklist to its
 signed thinking blocks, not to `reasoning_content`.

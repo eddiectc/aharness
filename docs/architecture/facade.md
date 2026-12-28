@@ -288,5 +288,6 @@ The agent MAY define unexported consumer interfaces (`completer`, `toolset`,
 `eventStore`) so loop tests use fakes. Keep each interface to one or two
 methods; split append/sync from read/close rather than defining one wide
 `eventStore`. Production wires the selected dialect adapter
-(`*model.OpenAIChat` or `*model.OpenAIResponses`), `*tools.Registry`, and
-`*session.Store`. Keep consumer interfaces unexported; do not export them solely for tests.
+(`*model.OpenAIChat`, `*model.OpenAIResponses`, or `*model.Gemini`),
+`*tools.Registry`, and `*session.Store`. Keep consumer interfaces unexported;
+do not export them solely for tests.

@@ -1065,6 +1065,54 @@ func TestCatalogSourceTimeout(t *testing.T) {
 	})
 }
 
+// TestCatalogSourceRefetchesOldGeminiCache reproduces an install whose fresh v3
+// cache still records @ai-sdk/google as the Chat translation: the new cache
+// version must ignore it and resolve the native Gemini route.
+func TestCatalogSourceRefetchesOldGeminiCache(t *testing.T) {
+	fixture := readCatalogFixture(t)
+	fake, server := startCatalogServer(t, fixture)
+	clock := newFakeClock()
+	stateDir := t.TempDir()
+	source := newCatalogSource(t, catalogOptions(server.URL, stateDir, clock))
+
+	catalog, err := parseCatalog(fixture, testProvider, server.URL)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	models := catalog.SortedModels()
+	for i := range models {
+		if models[i].ID == "google-model" {
+			models[i].Dialect = DialectChat
+			models[i].BaseURL = testBaseURL
+			models[i].Translated = true
+		}
+	}
+	cached := catalogCacheFile{
+		CacheVersion: 3,
+		Source:       server.URL,
+		Provider:     testProvider,
+		FetchedAt:    clock.Now().UTC().Format(time.RFC3339),
+		ETag:         `"v1"`,
+		Models:       models,
+	}
+	writeFileMode(t, CatalogCachePath(stateDir, testProvider), marshalCache(t, cached), 0o600)
+
+	loaded, err := source.Load(t.Context(), testProvider)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	google := loaded.Models["google-model"]
+	if google.Dialect != DialectGemini || google.Translated {
+		t.Errorf("google dialect = %q translated=%v, want native Gemini", google.Dialect, google.Translated)
+	}
+	if want := "https://opencode.ai/inference/go/google/v1beta/models/google-model"; google.BaseURL != want {
+		t.Errorf("google base URL = %q, want %q", google.BaseURL, want)
+	}
+	if got := fake.recorded().count; got != 1 {
+		t.Errorf("HTTP requests = %d, want 1 to refresh the old cache", got)
+	}
+}
+
 func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1083,6 +1131,15 @@ func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {
 				t.Helper()
 				cached := base(source)
 				cached.CacheVersion = catalogCacheVersion + 1
+				return marshalCache(t, cached)
+			},
+		},
+		{
+			name: "previous cache version",
+			data: func(t *testing.T, source string, base func(string) catalogCacheFile) []byte {
+				t.Helper()
+				cached := base(source)
+				cached.CacheVersion = catalogCacheVersion - 1
 				return marshalCache(t, cached)
 			},
 		},

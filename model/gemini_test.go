@@ -133,6 +133,50 @@ func TestGeminiComplete(t *testing.T) {
 	}
 }
 
+func TestGeminiEmptyJSONObjectsAndParts(t *testing.T) {
+	var captured []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := readRequestBody(t, r)
+		if !ok {
+			return
+		}
+		captured = body
+		serveJSON(t, w, http.StatusOK, `{
+			"candidates": [{"content": {"parts": [{"text": "ok"}]}, "finishReason": "STOP"}],
+			"usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}
+		}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	adapter := NewGemini(srv.URL+"/v1beta/models/gemini-4-argon", testToken, testSessionID, testVersion, 0)
+	if _, err := adapter.Complete(t.Context(), Request{
+		Model: "gemini-4-argon",
+		Messages: []Message{
+			{Role: RoleUser},
+			{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "call_1", Name: "ping", Arguments: json.RawMessage(`{}`)}}},
+			{Role: RoleTool, Name: "ping", ToolCallID: "call_1", Content: "pong"},
+			{Role: RoleAssistant},
+		},
+		Tools: []ToolSchema{{Name: "ping", Description: "ping", Parameters: json.RawMessage(`{}`)}},
+	}); err != nil {
+		t.Fatalf("Complete() error = %v", err)
+	}
+	raw := string(captured)
+	if strings.Contains(raw, `"thought":false`) {
+		t.Errorf("request contains thought:false: %s", raw)
+	}
+	if !strings.Contains(raw, `"parametersJsonSchema":{}`) {
+		t.Errorf("request dropped empty parametersJsonSchema: %s", raw)
+	}
+	if !strings.Contains(raw, `"args":{}`) {
+		t.Errorf("request dropped empty functionCall args: %s", raw)
+	}
+	request := decodeGeminiTestRequest(t, captured)
+	if len(request.Contents) != 2 || request.Contents[0].Role != "model" || request.Contents[1].Role != "user" {
+		t.Errorf("contents = %+v, want model call and user tool response only", request.Contents)
+	}
+}
+
 func TestGeminiFinishReasons(t *testing.T) {
 	const usage = `"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}`
 	tests := []struct {

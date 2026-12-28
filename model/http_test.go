@@ -547,6 +547,13 @@ func TestWithUserAgent(t *testing.T) {
 				return NewOpenAIResponses(base, "", testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name: "gemini",
+			body: `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+			new: func(base string) completer {
+				return NewGemini(base, "", testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, tc := range cases {
 		for _, ua := range []struct {
@@ -569,6 +576,8 @@ func TestWithUserAgent(t *testing.T) {
 				case *OpenAIChat:
 					adapter = a.WithUserAgent(ua.set)
 				case *OpenAIResponses:
+					adapter = a.WithUserAgent(ua.set)
+				case *Gemini:
 					adapter = a.WithUserAgent(ua.set)
 				}
 				if _, err := adapter.Complete(t.Context(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
@@ -606,6 +615,14 @@ func TestAdapterRequiresUserAgent(t *testing.T) {
 				Complete(context.Context, Request) (Response, error)
 			} {
 				return NewOpenAIResponses("https://provider.test", "", testSessionID, "", 0)
+			},
+		},
+		{
+			name: "gemini",
+			new: func() interface {
+				Complete(context.Context, Request) (Response, error)
+			} {
+				return NewGemini("https://provider.test", "", testSessionID, "", 0)
 			},
 		},
 	}

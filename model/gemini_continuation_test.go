@@ -10,6 +10,56 @@ import (
 	"testing"
 )
 
+func checkGeminiModelContent(t *testing.T, content geminiContent, wantThought, wantThoughtSignature, wantCallSignature, wantCallID string) {
+	t.Helper()
+	if content.Role != "model" {
+		t.Fatalf("model content role = %q, want model", content.Role)
+	}
+	thoughtIndex, callIndex := -1, -1
+	for i, part := range content.Parts {
+		switch {
+		case part.Thought:
+			if thoughtIndex < 0 {
+				thoughtIndex = i
+				if part.Text != wantThought || part.ThoughtSignature != wantThoughtSignature {
+					t.Errorf("thought part = %+v, want text %q signature %q", part, wantThought, wantThoughtSignature)
+				}
+			}
+		case part.FunctionCall != nil:
+			if callIndex < 0 {
+				callIndex = i
+				call := part.FunctionCall
+				if call.ID != wantCallID || call.Name != "read_file" || string(call.Args) != `{"path":"a.go"}` {
+					t.Errorf("functionCall = %+v, want replayed read_file call %q", call, wantCallID)
+				}
+				if part.ThoughtSignature != wantCallSignature {
+					t.Errorf("functionCall thoughtSignature = %q, want %q", part.ThoughtSignature, wantCallSignature)
+				}
+			}
+		}
+	}
+	if thoughtIndex < 0 {
+		t.Fatalf("replayed model content has no thought part: %+v", content.Parts)
+	}
+	if callIndex < 0 || thoughtIndex >= callIndex {
+		t.Fatalf("thought index %d must precede function call index %d: %+v", thoughtIndex, callIndex, content.Parts)
+	}
+}
+
+func checkGeminiToolResponse(t *testing.T, content geminiContent, wantID, wantContent string) {
+	t.Helper()
+	if content.Role != "user" || len(content.Parts) != 1 || content.Parts[0].FunctionResponse == nil {
+		t.Fatalf("tool content = %+v, want one user functionResponse", content)
+	}
+	response := content.Parts[0].FunctionResponse
+	if response.ID != wantID || response.Name != "read_file" {
+		t.Errorf("functionResponse = %+v, want call %q read_file", response, wantID)
+	}
+	if response.Response.Content != wantContent {
+		t.Errorf("functionResponse content = %q, want %q", response.Response.Content, wantContent)
+	}
+}
+
 func checkGeminiContinuationRequest(t *testing.T, body []byte, wantCallID, wantCallSignature string) {
 	t.Helper()
 	request := decodeGeminiTestRequest(t, body)
@@ -19,53 +69,11 @@ func checkGeminiContinuationRequest(t *testing.T, body []byte, wantCallID, wantC
 	if len(request.Contents) != 3 {
 		t.Fatalf("contents = %d, want user, model, tool result", len(request.Contents))
 	}
-	if request.Contents[0].Role != "user" || request.Contents[0].Parts[0].Text != "read a.go" {
+	if request.Contents[0].Role != "user" || len(request.Contents[0].Parts) == 0 || request.Contents[0].Parts[0].Text != "read a.go" {
 		t.Errorf("contents[0] = %+v, want the user request", request.Contents[0])
 	}
-	modelContent := request.Contents[1]
-	if modelContent.Role != "model" {
-		t.Fatalf("contents[1].role = %q, want model", modelContent.Role)
-	}
-	thoughtIndex, callIndex := -1, -1
-	for i, part := range modelContent.Parts {
-		switch {
-		case part.Thought:
-			if thoughtIndex < 0 {
-				thoughtIndex = i
-				if part.Text != "think before reading" || part.ThoughtSignature != "sig-thought" {
-					t.Errorf("thought part = %+v, want unchanged thought text and signature", part)
-				}
-			}
-		case part.FunctionCall != nil:
-			if callIndex < 0 {
-				callIndex = i
-				call := part.FunctionCall
-				if call.ID != wantCallID || call.Name != "read_file" || string(call.Args) != `{"path":"a.go"}` {
-					t.Errorf("functionCall = %+v, want replayed read_file call", call)
-				}
-				if part.ThoughtSignature != wantCallSignature {
-					t.Errorf("functionCall thoughtSignature = %q, want %q", part.ThoughtSignature, wantCallSignature)
-				}
-			}
-		}
-	}
-	if thoughtIndex < 0 {
-		t.Fatalf("replayed model content has no thought part: %+v", modelContent.Parts)
-	}
-	if callIndex < 0 || thoughtIndex >= callIndex {
-		t.Fatalf("thought index %d must precede function call index %d: %+v", thoughtIndex, callIndex, modelContent.Parts)
-	}
-	toolContent := request.Contents[2]
-	if toolContent.Role != "user" || len(toolContent.Parts) != 1 || toolContent.Parts[0].FunctionResponse == nil {
-		t.Fatalf("contents[2] = %+v, want one user functionResponse", toolContent)
-	}
-	response := toolContent.Parts[0].FunctionResponse
-	if response.ID != wantCallID || response.Name != "read_file" {
-		t.Errorf("functionResponse = %+v, want call %q read_file", response, wantCallID)
-	}
-	if response.Response.Content != "package main" {
-		t.Errorf("functionResponse content = %q, want package main", response.Response.Content)
-	}
+	checkGeminiModelContent(t, request.Contents[1], "think before reading", "sig-thought", wantCallSignature, wantCallID)
+	checkGeminiToolResponse(t, request.Contents[2], wantCallID, "package main")
 }
 
 func TestGeminiContinuationReplaysThoughtPartsBuffered(t *testing.T) {
@@ -84,8 +92,9 @@ func TestGeminiContinuationReplaysThoughtPartsBuffered(t *testing.T) {
 		"usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}
 	}`
 	var (
-		mu       sync.Mutex
-		requests int
+		mu         sync.Mutex
+		requests   int
+		secondBody = make(chan []byte, 1)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := readRequestBody(t, r)
@@ -100,7 +109,7 @@ func TestGeminiContinuationReplaysThoughtPartsBuffered(t *testing.T) {
 			serveJSON(t, w, http.StatusOK, first)
 			return
 		}
-		checkGeminiContinuationRequest(t, body, "call_1", "sig-call")
+		secondBody <- body
 		serveJSON(t, w, http.StatusOK, final)
 	}))
 	t.Cleanup(srv.Close)
@@ -134,6 +143,7 @@ func TestGeminiContinuationReplaysThoughtPartsBuffered(t *testing.T) {
 	if second.Text != "done" {
 		t.Errorf("second Text = %q, want done", second.Text)
 	}
+	checkGeminiContinuationRequest(t, <-secondBody, "call_1", "sig-call")
 }
 
 func TestGeminiContinuationReplaysThoughtPartsStreamed(t *testing.T) {
@@ -152,8 +162,9 @@ func TestGeminiContinuationReplaysThoughtPartsStreamed(t *testing.T) {
 		``,
 	}, "\n")
 	var (
-		mu       sync.Mutex
-		requests int
+		mu         sync.Mutex
+		requests   int
+		secondBody = make(chan []byte, 1)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := readRequestBody(t, r)
@@ -165,7 +176,7 @@ func TestGeminiContinuationReplaysThoughtPartsStreamed(t *testing.T) {
 		requests++
 		mu.Unlock()
 		if !firstRequest {
-			checkGeminiContinuationRequest(t, body, "call_1", "sig-call")
+			secondBody <- body
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -203,6 +214,7 @@ func TestGeminiContinuationReplaysThoughtPartsStreamed(t *testing.T) {
 	if second.Text != "done" {
 		t.Errorf("second Text = %q, want done", second.Text)
 	}
+	checkGeminiContinuationRequest(t, <-secondBody, "call_1", "sig-call")
 }
 
 func TestGeminiContinuationSynthesizedCallID(t *testing.T) {
@@ -221,9 +233,9 @@ func TestGeminiContinuationSynthesizedCallID(t *testing.T) {
 		"usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}
 	}`
 	var (
-		mu       sync.Mutex
-		requests int
-		callID   string
+		mu         sync.Mutex
+		requests   int
+		secondBody = make(chan []byte, 1)
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := readRequestBody(t, r)
@@ -233,13 +245,12 @@ func TestGeminiContinuationSynthesizedCallID(t *testing.T) {
 		mu.Lock()
 		firstRequest := requests == 0
 		requests++
-		id := callID
 		mu.Unlock()
 		if firstRequest {
 			serveJSON(t, w, http.StatusOK, first)
 			return
 		}
-		checkGeminiContinuationRequest(t, body, id, "")
+		secondBody <- body
 		serveJSON(t, w, http.StatusOK, final)
 	}))
 	t.Cleanup(srv.Close)
@@ -255,9 +266,6 @@ func TestGeminiContinuationSynthesizedCallID(t *testing.T) {
 	if len(firstResp.ToolCalls) != 1 || firstResp.ToolCalls[0].ID == "" {
 		t.Fatalf("tool calls = %+v, want one synthesized ID", firstResp.ToolCalls)
 	}
-	mu.Lock()
-	callID = firstResp.ToolCalls[0].ID
-	mu.Unlock()
 	if _, err := adapter.Complete(t.Context(), Request{
 		Model: "gemini-4-argon",
 		Messages: []Message{
@@ -268,4 +276,102 @@ func TestGeminiContinuationSynthesizedCallID(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("second Complete() error = %v", err)
 	}
+	checkGeminiContinuationRequest(t, <-secondBody, firstResp.ToolCalls[0].ID, "")
+}
+
+func TestGeminiSyntheticIDsSeparateIdenticalTurns(t *testing.T) {
+	firstA := `{
+		"candidates": [{
+			"content": {"role": "model", "parts": [
+				{"text": "THOUGHT-A", "thought": true, "thoughtSignature": "sig-A"},
+				{"functionCall": {"name": "read_file", "args": {"path": "a.go"}}}
+			]},
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 4}
+	}`
+	firstB := `{
+		"candidates": [{
+			"content": {"role": "model", "parts": [
+				{"text": "THOUGHT-B", "thought": true, "thoughtSignature": "sig-B"},
+				{"functionCall": {"name": "read_file", "args": {"path": "a.go"}}}
+			]},
+			"finishReason": "STOP"
+		}],
+		"usageMetadata": {"promptTokenCount": 3, "candidatesTokenCount": 4}
+	}`
+	final := `{
+		"candidates": [{"content": {"parts": [{"text": "done"}]}, "finishReason": "STOP"}],
+		"usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}
+	}`
+	var (
+		mu        sync.Mutex
+		requests  int
+		thirdBody = make(chan []byte, 1)
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := readRequestBody(t, r)
+		if !ok {
+			return
+		}
+		mu.Lock()
+		request := requests
+		requests++
+		mu.Unlock()
+		switch request {
+		case 0:
+			serveJSON(t, w, http.StatusOK, firstA)
+		case 1:
+			serveJSON(t, w, http.StatusOK, firstB)
+		default:
+			thirdBody <- body
+			serveJSON(t, w, http.StatusOK, final)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	adapter := NewGemini(srv.URL+"/v1beta/models/gemini-4-argon", testToken, testSessionID, testVersion, 0)
+	firstResp, err := adapter.Complete(t.Context(), Request{
+		Model:    "gemini-4-argon",
+		Messages: []Message{{Role: RoleUser, Content: "read a.go"}},
+	})
+	if err != nil {
+		t.Fatalf("first Complete() error = %v", err)
+	}
+	idA := firstResp.ToolCalls[0].ID
+	secondResp, err := adapter.Complete(t.Context(), Request{
+		Model: "gemini-4-argon",
+		Messages: []Message{
+			{Role: RoleUser, Content: "read a.go"},
+			{Role: RoleAssistant, Content: firstResp.Text, ToolCalls: firstResp.ToolCalls},
+			{Role: RoleTool, Name: "read_file", ToolCallID: idA, Content: "first result"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("second Complete() error = %v", err)
+	}
+	idB := secondResp.ToolCalls[0].ID
+	if idA == "" || idB == "" || idA == idB {
+		t.Fatalf("synthetic ids = %q and %q, want distinct non-empty IDs", idA, idB)
+	}
+	if _, err := adapter.Complete(t.Context(), Request{
+		Model: "gemini-4-argon",
+		Messages: []Message{
+			{Role: RoleUser, Content: "read a.go"},
+			{Role: RoleAssistant, Content: firstResp.Text, ToolCalls: firstResp.ToolCalls},
+			{Role: RoleTool, Name: "read_file", ToolCallID: idA, Content: "first result"},
+			{Role: RoleAssistant, Content: secondResp.Text, ToolCalls: secondResp.ToolCalls},
+			{Role: RoleTool, Name: "read_file", ToolCallID: idB, Content: "second result"},
+		},
+	}); err != nil {
+		t.Fatalf("third Complete() error = %v", err)
+	}
+	request := decodeGeminiTestRequest(t, <-thirdBody)
+	if len(request.Contents) != 5 {
+		t.Fatalf("contents = %d, want user, model A, tool A, model B, tool B", len(request.Contents))
+	}
+	checkGeminiModelContent(t, request.Contents[1], "THOUGHT-A", "sig-A", "", idA)
+	checkGeminiToolResponse(t, request.Contents[2], idA, "first result")
+	checkGeminiModelContent(t, request.Contents[3], "THOUGHT-B", "sig-B", "", idB)
+	checkGeminiToolResponse(t, request.Contents[4], idB, "second result")
 }

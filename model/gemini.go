@@ -140,7 +140,7 @@ type geminiContent struct {
 
 type geminiPart struct {
 	Text             string                  `json:"text,omitempty"`
-	Thought          bool                    `json:"thought,omitempty"`
+	Thought          bool                    `json:"thought,omitzero"`
 	ThoughtSignature string                  `json:"thoughtSignature,omitempty"`
 	FunctionCall     *geminiFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
@@ -150,7 +150,7 @@ type geminiPart struct {
 type geminiFunctionCall struct {
 	ID   string          `json:"id,omitempty"`
 	Name string          `json:"name"`
-	Args json.RawMessage `json:"args,omitempty"`
+	Args json.RawMessage `json:"args"`
 }
 
 type geminiFunctionResponse struct {
@@ -176,7 +176,7 @@ type geminiTool struct {
 type geminiFunctionDeclaration struct {
 	Name                 string          `json:"name"`
 	Description          string          `json:"description,omitempty"`
-	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema,omitempty"`
+	ParametersJSONSchema json.RawMessage `json:"parametersJsonSchema"`
 }
 
 type geminiGenerationConfig struct {
@@ -325,7 +325,7 @@ func (a *Gemini) payload(req Request) (geminiRequest, error) {
 			declarations = append(declarations, geminiFunctionDeclaration{
 				Name:                 tool.Name,
 				Description:          tool.Description,
-				ParametersJSONSchema: tool.Parameters,
+				ParametersJSONSchema: geminiJSONObject(tool.Parameters),
 			})
 		}
 		payload.Tools = []geminiTool{{FunctionDeclarations: declarations}}
@@ -349,7 +349,7 @@ func (a *Gemini) payload(req Request) (geminiRequest, error) {
 		case RoleUser:
 			flushToolParts()
 			parts := make([]geminiPart, 0, len(msg.Images)+1)
-			if msg.Content != "" || len(msg.Images) == 0 {
+			if msg.Content != "" {
 				parts = append(parts, geminiPart{Text: msg.Content})
 			}
 			imageParts, err := geminiImageParts(msg.Images)
@@ -376,14 +376,10 @@ func (a *Gemini) payload(req Request) (geminiRequest, error) {
 				parts = append(parts, geminiPart{Text: msg.Content})
 			}
 			for _, call := range msg.ToolCalls {
-				args := call.Arguments
-				if len(bytes.TrimSpace(args)) == 0 || string(bytes.TrimSpace(args)) == "null" {
-					args = json.RawMessage("{}")
-				}
 				parts = append(parts, geminiPart{FunctionCall: &geminiFunctionCall{
 					ID:   call.ID,
 					Name: call.Name,
-					Args: args,
+					Args: geminiJSONObject(call.Arguments),
 				}})
 			}
 			if len(parts) > 0 {
@@ -541,6 +537,13 @@ func (s *geminiState) addPart(part geminiPart) error {
 	return nil
 }
 
+func geminiJSONObject(raw json.RawMessage) json.RawMessage {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return json.RawMessage("{}")
+	}
+	return raw
+}
+
 func geminiFunctionCallPart(part geminiPart, seen map[string]struct{}) (geminiPendingCall, geminiPart, error) {
 	call := part.FunctionCall
 	if call.Name == "" {
@@ -552,10 +555,7 @@ func geminiFunctionCallPart(part geminiPart, seen map[string]struct{}) (geminiPe
 		}
 		seen[call.ID] = struct{}{}
 	}
-	args := call.Args
-	if len(bytes.TrimSpace(args)) == 0 || string(bytes.TrimSpace(args)) == "null" {
-		args = json.RawMessage("{}")
-	}
+	args := geminiJSONObject(call.Args)
 	if !jsontext.Value(args).IsValid() {
 		label := call.ID
 		if label == "" {
@@ -589,7 +589,7 @@ func geminiFinalize(state geminiState, streamed bool) (geminiCompletion, error) 
 	}
 	seed := state.responseID
 	if seed == "" {
-		seed = geminiCallSeed(state.text.String(), state.calls)
+		seed = geminiCallSeed(state.parts)
 	}
 	calls := make([]ToolCall, 0, len(state.calls))
 	for i, call := range state.calls {
@@ -620,9 +620,10 @@ func geminiFinalize(state geminiState, streamed bool) (geminiCompletion, error) 
 	return geminiCompletion{Response: resp, continuation: continuation}, nil
 }
 
-// geminiCallSeed fingerprints the response content so synthesized call IDs are
-// deterministic for the same wire response.
-func geminiCallSeed(text string, calls []geminiPendingCall) string {
+// geminiCallSeed fingerprints the wire response parts so synthesized call IDs
+// are deterministic for the same response and distinct across turns with
+// different thought material.
+func geminiCallSeed(parts []geminiPart) string {
 	h := sha256.New()
 	writeGeminiSeedString := func(value string) {
 		var size [8]byte
@@ -633,10 +634,17 @@ func geminiCallSeed(text string, calls []geminiPendingCall) string {
 		_, _ = h.Write(size[:])
 		_, _ = h.Write([]byte(value))
 	}
-	writeGeminiSeedString(text)
-	for _, call := range calls {
-		writeGeminiSeedString(call.name)
-		writeGeminiSeedString(string(call.args))
+	for _, part := range parts {
+		writeGeminiSeedString(part.Text)
+		writeGeminiSeedString(part.ThoughtSignature)
+		if part.Thought {
+			writeGeminiSeedString("thought")
+		}
+		if fc := part.FunctionCall; fc != nil {
+			writeGeminiSeedString(fc.ID)
+			writeGeminiSeedString(fc.Name)
+			writeGeminiSeedString(string(fc.Args))
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
