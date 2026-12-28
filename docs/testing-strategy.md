@@ -59,14 +59,15 @@ only for tests.
 
 ### `model`
 
-- Canonical mapping and normalization for both Chat Completions and Responses:
-  messages, tool calls, finish reasons, usage subsets, reasoning text, and
-  typed errors.
+- Canonical mapping and normalization for Chat Completions, Responses, and
+  Gemini: messages, tool calls, finish reasons, usage subsets, reasoning text,
+  and typed errors.
 - Buffered and SSE paths share one payload function; test both with fake HTTP
   servers. Cover malformed JSON, duplicate names, invalid UTF-8, oversized
   bodies/events, missing usage, truncated streams, and provider errors.
-- Continuation: Chat reasoning replay, Responses raw reasoning items, bounded
-  caches, and adapter isolation per session.
+- Continuation: Chat reasoning replay, Responses raw reasoning items, Gemini
+  native `thought`/signature parts, bounded caches, and adapter isolation per
+  session.
 - Catalog: models.dev decode/normalize, eligibility, dialect mapping, cache
   versioning, TTL/conditional GET, stale fallback, refresh, URL policy, and
   warnings.
@@ -120,8 +121,8 @@ providers. No test contacts models.dev or a real provider.
 
 - New/resume/fork round trips: session log contents, prompt/tool inheritance,
   contract override, work-directory cleanup, and resume after an unpaired call.
-- Fake Chat and Responses servers with streaming and buffered responses, tool
-  calls, retries, provider errors, and usage accounting.
+- Fake Chat, Responses, and Gemini servers with streaming and buffered
+  responses, tool calls, retries, provider errors, and usage accounting.
 - Custom tools and authorization: denial results, session/agent identity,
   `ToolRequest.Path`, and resume schema matching.
 - Delegation: parent and child logs, grants, concurrent read-only fan-out,
@@ -144,7 +145,8 @@ providers. No test contacts models.dev or a real provider.
 Fuzz targets cover the trust boundaries. Run each target for a bounded time in
 CI or before a risky change; add seeds for every regression.
 
-- `model`: SSE decoder, Chat stream, Responses stream, catalog decoder.
+- `model`: SSE decoder, Chat stream, Responses stream, Gemini stream, catalog
+  decoder.
 - `session`: v2 JSONL reader and torn-line repair.
 - `agent`: history reconstruction and agent-definition parsing.
 - `tools`: HTML extraction, URL/address policy, the `generate_image` and
@@ -160,7 +162,7 @@ tools, or session schema, run the relevant smoke against the hosted
 `opencode-go` endpoint and a small temporary repository:
 
 - New session, multi-turn tool use, interrupt/continue, resume, fork.
-- Both dialects and a reasoning-capable model.
+- All dialects and a reasoning-capable model.
 - `web_search` against a local SearXNG and `web_fetch` against a public page and
   a configured Crawl4AI endpoint.
 - Delegation with a read-only child and a sequential child.

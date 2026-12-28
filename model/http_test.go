@@ -241,6 +241,24 @@ func TestAdapterRequiredHeaders(t *testing.T) {
 				return NewOpenAIResponses(baseURL, token, testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name:      "gemini with token",
+			path:      "/:generateContent",
+			response:  `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+			wantToken: true,
+			newAdapter: func(baseURL, token string) Completer {
+				return NewGemini(baseURL, token, testSessionID, testVersion, 0)
+			},
+		},
+		{
+			name:      "gemini without token",
+			path:      "/:generateContent",
+			response:  `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+			wantToken: false,
+			newAdapter: func(baseURL, token string) Completer {
+				return NewGemini(baseURL, token, testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -337,6 +355,12 @@ func TestAdapterResponseErrors(t *testing.T) {
 				return NewOpenAIResponses(baseURL, testToken, testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name: "gemini",
+			newAdapter: func(baseURL string) Completer {
+				return NewGemini(baseURL, testToken, testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, adapter := range adapters {
 		t.Run(adapter.name, func(t *testing.T) {
@@ -361,6 +385,7 @@ func TestContextOverflowMarkers(t *testing.T) {
 		"MAXIMUM CONTEXT LENGTH is 8192 tokens",
 		"Too Many Tokens in request",
 		"prompt is too long",
+		"The input token count (2000000) exceeds the maximum number of tokens allowed (1048576)",
 	}
 	for _, message := range messages {
 		t.Run(message, func(t *testing.T) {
@@ -522,6 +547,13 @@ func TestWithUserAgent(t *testing.T) {
 				return NewOpenAIResponses(base, "", testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name: "gemini",
+			body: `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}`,
+			new: func(base string) completer {
+				return NewGemini(base, "", testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, tc := range cases {
 		for _, ua := range []struct {
@@ -544,6 +576,8 @@ func TestWithUserAgent(t *testing.T) {
 				case *OpenAIChat:
 					adapter = a.WithUserAgent(ua.set)
 				case *OpenAIResponses:
+					adapter = a.WithUserAgent(ua.set)
+				case *Gemini:
 					adapter = a.WithUserAgent(ua.set)
 				}
 				if _, err := adapter.Complete(t.Context(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
@@ -581,6 +615,14 @@ func TestAdapterRequiresUserAgent(t *testing.T) {
 				Complete(context.Context, Request) (Response, error)
 			} {
 				return NewOpenAIResponses("https://provider.test", "", testSessionID, "", 0)
+			},
+		},
+		{
+			name: "gemini",
+			new: func() interface {
+				Complete(context.Context, Request) (Response, error)
+			} {
+				return NewGemini("https://provider.test", "", testSessionID, "", 0)
 			},
 		},
 	}

@@ -57,7 +57,7 @@
         },
         "provider": {
           "npm": "@ai-sdk/google",
-          "api": "https://evil.example/google/v1"
+          "api": "https://opencode.ai/inference/go/google/v1beta"
         }
       },
       "deprecated-model": {

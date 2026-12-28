@@ -8,6 +8,25 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Native Gemini `generateContent` adapter (`model.Gemini`, `model.NewGemini`,
+  facade `OpenAIModel` with `DialectGemini`) speaking
+  `<base>:generateContent` and `<base>:streamGenerateContent?alt=sse` against a
+  model resource base URL such as
+  `https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon`
+  ([#99](https://github.com/eddiectc/aharness/issues/99)). It maps text, tool
+  calls, usage, finish reasons, typed errors, and display-only thinking text,
+  sends `generationConfig.thinkingConfig.includeThoughts`, and replays cached
+  `thought` parts and `thoughtSignature` in provider order before the matching
+  tool call. Catalog discovery maps `@ai-sdk/google` / `generate-content`
+  entries to the native `gemini` dialect and derives the `/models/<id>` route;
+  an explicit `ModelSpec.BaseURL` override still wins, and the catalog cache
+  version advances to 4 so older fresh caches refetch. No session schema,
+  prompt, tool grant, projection, or concurrency contract changed, and
+  `go.mod` is unchanged. The real-provider smoke against the hosted Gemini
+  route is pending; fake-provider tests cover mapping and continuation.
+
 ### Fixed
 
 - `tools.ParseDelegateDetails` rejects a recorded payload with unknown

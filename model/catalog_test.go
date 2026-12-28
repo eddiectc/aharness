@@ -211,6 +211,12 @@ func TestCatalogModelValidate(t *testing.T) {
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid model: %v", err)
 	}
+	gemini := valid
+	gemini.Dialect = DialectGemini
+	gemini.BaseURL = "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon"
+	if err := gemini.Validate(); err != nil {
+		t.Fatalf("valid gemini model: %v", err)
+	}
 	cases := []struct {
 		name  string
 		model CatalogModel
@@ -313,7 +319,7 @@ func TestCatalogFixtureNormalization(t *testing.T) {
 			want: CatalogModel{
 				ID: "google-model", Name: "Google Model", Provider: testProvider,
 				NativeSDK: "@ai-sdk/google", NativeDialect: "generate-content",
-				Dialect: DialectChat, BaseURL: testBaseURL, Translated: true,
+				Dialect: DialectGemini, BaseURL: "https://opencode.ai/inference/go/google/v1beta/models/google-model",
 				ContextWindow: 1000000, ToolCall: true,
 			},
 		},
@@ -497,7 +503,10 @@ func TestCatalogSDKMapping(t *testing.T) {
 			ToolCall:   true,
 			Limit:      modelsDevLimit{Context: 1000},
 			Modalities: modelsDevModalities{Output: []string{"text"}},
-			Provider:   modelsDevModelProvider{NPM: sdk},
+			Provider: modelsDevModelProvider{
+				NPM: sdk,
+				API: "https://opencode.ai/inference/go/google/v1beta",
+			},
 		}
 	}
 	tests := []struct {
@@ -510,7 +519,7 @@ func TestCatalogSDKMapping(t *testing.T) {
 		{sdk: "@ai-sdk/openai-compatible", dialect: DialectChat, native: "chat-completions", supported: true},
 		{sdk: "@ai-sdk/openai", dialect: DialectResponses, native: "responses", supported: true},
 		{sdk: "@ai-sdk/anthropic", dialect: DialectChat, native: "messages", translated: true, supported: true},
-		{sdk: "@ai-sdk/google", dialect: DialectChat, native: "generate-content", translated: true, supported: true},
+		{sdk: "@ai-sdk/google", dialect: DialectGemini, native: "generate-content", supported: true},
 		{sdk: "@ai-sdk/cohere"},
 		{sdk: "@ai-sdk/mistral"},
 		{sdk: "openai"},
@@ -544,6 +553,51 @@ func TestCatalogSDKMapping(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCatalogGeminiRoute(t *testing.T) {
+	body := func(api string) []byte {
+		return []byte(`{"opencode-go":{"npm":"@ai-sdk/openai-compatible","api":"https://opencode.ai/inference/go/openai/v1","models":{"gemini-4-argon":{"name":"Gemini 4 Argon","tool_call":true,"limit":{"context":1048576,"output":65536},"modalities":{"output":["text"]},"provider":{"npm":"@ai-sdk/google"` + api + `}}}}}`)
+	}
+	t.Run("model resource route", func(t *testing.T) {
+		catalog, err := parseCatalog(body(`,"api":"https://opencode.ai/inference/go/google/v1beta"`), testProvider, DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["gemini-4-argon"]
+		if got.Dialect != DialectGemini || got.NativeDialect != "generate-content" || got.NativeSDK != "@ai-sdk/google" {
+			t.Errorf("dialect fields = %q/%q/%q", got.Dialect, got.NativeDialect, got.NativeSDK)
+		}
+		if got.Translated {
+			t.Error("Translated = true, want native Gemini")
+		}
+		if want := "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon"; got.BaseURL != want {
+			t.Errorf("BaseURL = %q, want %q", got.BaseURL, want)
+		}
+		if !got.Usable() {
+			t.Errorf("model unavailable: %q", got.Unavailable)
+		}
+	})
+	t.Run("missing model api", func(t *testing.T) {
+		catalog, err := parseCatalog(body(""), testProvider, DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["gemini-4-argon"]
+		if got.Unavailable != "missing base URL" {
+			t.Errorf("unavailable = %q, want missing base URL", got.Unavailable)
+		}
+	})
+	t.Run("untrusted host", func(t *testing.T) {
+		catalog, err := parseCatalog(body(`,"api":"https://evil.example/google/v1beta"`), testProvider, DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["gemini-4-argon"]
+		if got.Unavailable != "base URL host must be opencode.ai" {
+			t.Errorf("unavailable = %q, want host rejection", got.Unavailable)
+		}
+	})
 }
 
 func TestCatalogModelNameFallback(t *testing.T) {
@@ -1011,6 +1065,54 @@ func TestCatalogSourceTimeout(t *testing.T) {
 	})
 }
 
+// TestCatalogSourceRefetchesOldGeminiCache reproduces an install whose fresh v3
+// cache still records @ai-sdk/google as the Chat translation: the new cache
+// version must ignore it and resolve the native Gemini route.
+func TestCatalogSourceRefetchesOldGeminiCache(t *testing.T) {
+	fixture := readCatalogFixture(t)
+	fake, server := startCatalogServer(t, fixture)
+	clock := newFakeClock()
+	stateDir := t.TempDir()
+	source := newCatalogSource(t, catalogOptions(server.URL, stateDir, clock))
+
+	catalog, err := parseCatalog(fixture, testProvider, server.URL)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	models := catalog.SortedModels()
+	for i := range models {
+		if models[i].ID == "google-model" {
+			models[i].Dialect = DialectChat
+			models[i].BaseURL = testBaseURL
+			models[i].Translated = true
+		}
+	}
+	cached := catalogCacheFile{
+		CacheVersion: 3,
+		Source:       server.URL,
+		Provider:     testProvider,
+		FetchedAt:    clock.Now().UTC().Format(time.RFC3339),
+		ETag:         `"v1"`,
+		Models:       models,
+	}
+	writeFileMode(t, CatalogCachePath(stateDir, testProvider), marshalCache(t, cached), 0o600)
+
+	loaded, err := source.Load(t.Context(), testProvider)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	google := loaded.Models["google-model"]
+	if google.Dialect != DialectGemini || google.Translated {
+		t.Errorf("google dialect = %q translated=%v, want native Gemini", google.Dialect, google.Translated)
+	}
+	if want := "https://opencode.ai/inference/go/google/v1beta/models/google-model"; google.BaseURL != want {
+		t.Errorf("google base URL = %q, want %q", google.BaseURL, want)
+	}
+	if got := fake.recorded().count; got != 1 {
+		t.Errorf("HTTP requests = %d, want 1 to refresh the old cache", got)
+	}
+}
+
 func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1029,6 +1131,15 @@ func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {
 				t.Helper()
 				cached := base(source)
 				cached.CacheVersion = catalogCacheVersion + 1
+				return marshalCache(t, cached)
+			},
+		},
+		{
+			name: "previous cache version",
+			data: func(t *testing.T, source string, base func(string) catalogCacheFile) []byte {
+				t.Helper()
+				cached := base(source)
+				cached.CacheVersion = catalogCacheVersion - 1
 				return marshalCache(t, cached)
 			},
 		},

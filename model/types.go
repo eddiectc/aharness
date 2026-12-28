@@ -1,5 +1,5 @@
 // Package model defines the canonical model request/response types and the
-// OpenAI dialect adapters that speak to the opencode-go inference endpoint.
+// dialect adapters that speak to the opencode-go inference endpoint.
 package model
 
 import (
@@ -268,12 +268,13 @@ func responseContentBytes(resp Response) int {
 	return n
 }
 
-// Dialect identifies the OpenAI wire dialect used by a model.
+// Dialect identifies the wire dialect used by a model.
 type Dialect string
 
 const (
 	DialectChat      Dialect = "openai-chat"
 	DialectResponses Dialect = "openai-responses"
+	DialectGemini    Dialect = "gemini"
 )
 
 // DefaultBaseURL is the legacy hosted opencode-go base URL. New sessions

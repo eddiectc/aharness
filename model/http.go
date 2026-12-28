@@ -102,11 +102,19 @@ func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent strin
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
+	return newHTTPTransportForTarget(strings.TrimRight(baseURL, "/")+path, token, sessionID, userAgent, timeout, client)
+}
+
+// newHTTPTransportForTarget builds one adapter transport for an already
+// resolved request target. Gemini builds its generateContent and
+// streamGenerateContent targets separately because Google suffixes the method
+// onto the model resource URL.
+func newHTTPTransportForTarget(target, token, sessionID, userAgent string, timeout time.Duration, client *http.Client) *httpTransport {
 	if timeout <= 0 {
 		timeout = DefaultHTTPTimeout
 	}
 	tr := &httpTransport{
-		url:        strings.TrimRight(baseURL, "/") + path,
+		url:        target,
 		token:      token,
 		sessionID:  sessionID,
 		userAgent:  userAgent,
@@ -141,8 +149,13 @@ func newHTTPTransportWithClient(baseURL, path, token, sessionID, userAgent strin
 // body for dialect-specific decoding. HTTP and transport failures are
 // normalized into the typed errors the retry policy consumes.
 func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
+	return t.postAt(ctx, t.url, payload)
+}
+
+// postAt is post for a caller-chosen request target.
+func (t *httpTransport) postAt(ctx context.Context, target string, payload any) ([]byte, error) {
 	started := time.Now()
-	resp, err := t.do(ctx, payload, false)
+	resp, err := t.do(ctx, target, payload, false)
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +187,13 @@ func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
 // measured from before the request, so a caller-supplied client's total
 // timeout is reported against the bound that actually fired.
 func (t *httpTransport) postStream(ctx context.Context, cancel context.CancelFunc, payload any) (*http.Response, error) {
+	return t.postStreamAt(ctx, cancel, t.url, payload)
+}
+
+// postStreamAt is postStream for a caller-chosen request target.
+func (t *httpTransport) postStreamAt(ctx context.Context, cancel context.CancelFunc, target string, payload any) (*http.Response, error) {
 	started := time.Now()
-	resp, err := t.do(ctx, payload, true)
+	resp, err := t.do(ctx, target, payload, true)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +228,7 @@ type idleReadCloser struct {
 
 func (c *idleReadCloser) Close() error { return c.closer.Close() }
 
-func (t *httpTransport) do(ctx context.Context, payload any, stream bool) (*http.Response, error) {
+func (t *httpTransport) do(ctx context.Context, target string, payload any, stream bool) (*http.Response, error) {
 	if strings.TrimSpace(t.userAgent) == "" {
 		return nil, &ProtocolError{Err: ErrUserAgentRequired}
 	}
@@ -218,7 +236,7 @@ func (t *httpTransport) do(ctx context.Context, payload any, stream bool) (*http
 	if err != nil {
 		return nil, &ProtocolError{Err: fmt.Errorf("encode provider request: %w", err)}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, bytes.NewReader(requestBody))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(requestBody))
 	if err != nil {
 		return nil, &TransportError{Err: fmt.Errorf("build provider request: %w", err)}
 	}
@@ -432,6 +450,7 @@ func isContextOverflow(body string) bool {
 		"maximum context length",
 		"too many tokens",
 		"prompt is too long",
+		"exceeds the maximum number of tokens",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

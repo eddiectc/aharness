@@ -26,10 +26,11 @@ func toolImageCaption(msg Message) string {
 	return b.String()
 }
 
-// imageDataURL renders an ImagePart as an RFC 2397 data URL. Only PNG and JPEG
-// are forwarded; any other media type is an error rather than a mislabeled
-// payload, because a provider that sniffs the bytes would reject it anyway.
-func imageDataURL(img ImagePart) (string, error) {
+// imageBase64 validates an ImagePart and returns its standard base64 bytes.
+// Only PNG and JPEG are forwarded; any other media type is an error rather
+// than a mislabeled payload, because a provider that sniffs the bytes would
+// reject it anyway.
+func imageBase64(img ImagePart) (string, error) {
 	switch img.MediaType {
 	case MediaTypePNG, MediaTypeJPEG:
 	default:
@@ -38,11 +39,20 @@ func imageDataURL(img ImagePart) (string, error) {
 	if len(img.Data) == 0 {
 		return "", fmt.Errorf("image %s has no data", img.MediaType)
 	}
+	return base64.StdEncoding.EncodeToString(img.Data), nil
+}
+
+// imageDataURL renders an ImagePart as an RFC 2397 data URL.
+func imageDataURL(img ImagePart) (string, error) {
+	encoded, err := imageBase64(img)
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.Grow(base64.StdEncoding.EncodedLen(len(img.Data)) + len(img.MediaType) + 16)
 	b.WriteString("data:")
 	b.WriteString(img.MediaType)
 	b.WriteString(";base64,")
-	b.WriteString(base64.StdEncoding.EncodeToString(img.Data))
+	b.WriteString(encoded)
 	return b.String(), nil
 }
