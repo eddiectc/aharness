@@ -325,7 +325,7 @@ func (s *ModelsDevSource) readCache(provider string) (Catalog, bool) {
 }
 
 func validUsableCachedModel(m CatalogModel) bool {
-	if m.Dialect != DialectChat && m.Dialect != DialectResponses {
+	if m.Dialect != DialectChat && m.Dialect != DialectResponses && m.Dialect != DialectGemini {
 		return false
 	}
 	if !m.ToolCall || m.ContextWindow <= 0 {
@@ -594,13 +594,16 @@ func normalizeCatalogModel(provider, id string, raw modelsDevModel, providerNPM,
 	}
 
 	baseURLSource := raw.Provider.API
-	if baseURLSource == "" {
+	if nativeDialect == "messages" {
 		baseURLSource = providerAPI
 	}
-	if nativeDialect == "messages" || nativeDialect == "generate-content" {
+	if baseURLSource == "" && nativeDialect != "generate-content" {
 		baseURLSource = providerAPI
 	}
 	baseURL, baseURLReason := discoveredBaseURL(baseURLSource)
+	if baseURLReason == "" && nativeDialect == "generate-content" {
+		baseURL = strings.TrimRight(baseURL, "/") + "/models/" + url.PathEscape(id)
+	}
 	if baseURLReason == "" {
 		model.BaseURL = baseURL
 	}
@@ -745,9 +748,10 @@ func compareReasoningEfforts(a, b string) int {
 }
 
 // catalogSDK maps a models.dev SDK package to the effective dialect. Anthropic
-// and Google models are translated through Chat today. A native adapter for
-// either must add its own continuation cache and two-round conformance test;
-// see docs/architecture/provider.md §2.4.
+// models are translated through Chat today; Google models use the native
+// Gemini adapter. A future native Anthropic adapter must add its own
+// continuation cache and two-round conformance test; see
+// docs/architecture/provider.md §2.4.
 func catalogSDK(sdk string) (dialect Dialect, nativeDialect string, translated, supported bool) {
 	switch sdk {
 	case "@ai-sdk/openai-compatible":
@@ -757,7 +761,7 @@ func catalogSDK(sdk string) (dialect Dialect, nativeDialect string, translated, 
 	case "@ai-sdk/anthropic":
 		return DialectChat, "messages", true, true
 	case "@ai-sdk/google":
-		return DialectChat, "generate-content", true, true
+		return DialectGemini, "generate-content", false, true
 	default:
 		return "", "", false, false
 	}

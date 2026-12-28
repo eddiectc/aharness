@@ -43,3 +43,15 @@ func FuzzResponsesStream(f *testing.F) {
 		_, _ = consumeResponsesStream(bytes.NewReader(data), StreamHandler{}, "token")
 	})
 }
+
+func FuzzGeminiStream(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte("data: [DONE]\n\n"))
+	f.Add([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":2}}\n\n"))
+	f.Add([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"think\",\"thought\":true,\"thoughtSignature\":\"sig\"}]}}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"thoughtsTokenCount\":1}}\n\n"))
+	f.Add([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"f\",\"args\":{}}},{\"functionCall\":{\"name\":\"f\",\"args\":{}}}]}}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1}}\n\n"))
+	f.Add([]byte("data: {\"error\":{\"code\":429,\"message\":\"slow down\"}}\n\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = consumeGeminiStream(bytes.NewReader(data), StreamHandler{}, "token", true)
+	})
+}

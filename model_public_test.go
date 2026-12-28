@@ -115,6 +115,122 @@ func TestListModelsAndDiscoverModel(t *testing.T) {
 	}
 }
 
+const geminiCatalogFixture = `{
+  "testprovider": {
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://opencode.ai/inference/go/openai/v1",
+    "models": {
+      "gemini-4-argon": {
+        "name": "Gemini 4 Argon",
+        "tool_call": true,
+        "limit": {"context": 1048576, "output": 65536},
+        "modalities": {"output": ["text"]},
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}],
+        "provider": {
+          "npm": "@ai-sdk/google",
+          "api": "https://opencode.ai/inference/go/google/v1beta"
+        }
+      }
+    }
+  }
+}`
+
+func TestDiscoverGeminiModelRoute(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/api.json") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, geminiCatalogFixture)
+	}))
+	defer server.Close()
+
+	discovered, err := aharness.DiscoverModel(context.Background(), aharness.DiscoverModelOptions{
+		Catalog: aharness.CatalogConfig{
+			URL:        server.URL + "/api.json",
+			StateDir:   t.TempDir(),
+			HTTPClient: server.Client(),
+			UserAgent:  "aharness-test/1.0",
+		},
+		Provider: "testprovider",
+		Model:    "gemini-4-argon",
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModel: %v", err)
+	}
+	wantBaseURL := "https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon"
+	if discovered.Spec.Dialect != aharness.DialectGemini || discovered.Spec.BaseURL != wantBaseURL {
+		t.Fatalf("discovered spec = %+v, want dialect gemini and base URL %q", discovered.Spec, wantBaseURL)
+	}
+}
+
+func TestDiscoverGeminiModelBaseURLOverrideRuns(t *testing.T) {
+	var sawAuth, sawUserAgent, sawPath string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api.json"):
+			_, _ = fmt.Fprint(w, geminiCatalogFixture)
+		case r.URL.Path == "/v1beta/models/gemini-4-argon:generateContent":
+			sawAuth = r.Header.Get("Authorization")
+			sawUserAgent = r.Header.Get("User-Agent")
+			sawPath = r.URL.Path
+			_, _ = fmt.Fprint(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"gemini hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	discovered, err := aharness.DiscoverModel(context.Background(), aharness.DiscoverModelOptions{
+		Catalog: aharness.CatalogConfig{
+			URL:        server.URL + "/api.json",
+			StateDir:   t.TempDir(),
+			HTTPClient: server.Client(),
+			UserAgent:  "aharness-test/1.0",
+		},
+		Provider:   "testprovider",
+		Model:      "gemini-4-argon",
+		APIKey:     "token-gemini",
+		BaseURL:    server.URL + "/v1beta/models/gemini-4-argon",
+		HTTPClient: server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModel: %v", err)
+	}
+	if discovered.Spec.Dialect != aharness.DialectGemini {
+		t.Fatalf("dialect = %q, want gemini", discovered.Spec.Dialect)
+	}
+	ag, err := aharness.New(context.Background(), aharness.Config{
+		Workspace: t.TempDir(),
+		StateDir:  t.TempDir(),
+		UserAgent: "aharness-test/1.0",
+		Model:     discovered,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = ag.Close() }()
+	result, err := ag.Run(context.Background(), "hello", aharness.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.Status != aharness.StopCompleted || result.FinalText != "gemini hello" {
+		t.Fatalf("result = %+v", result)
+	}
+	if sawPath != "/v1beta/models/gemini-4-argon:generateContent" {
+		t.Errorf("request path = %q, want the explicit BaseURL route", sawPath)
+	}
+	if sawAuth != "Bearer token-gemini" {
+		t.Errorf("Authorization = %q, want bearer token", sawAuth)
+	}
+	if sawUserAgent != "aharness-test/1.0" {
+		t.Errorf("User-Agent = %q, want aharness-test/1.0", sawUserAgent)
+	}
+}
+
 func TestOpenAIModelRunsAndClassifiesProviderError(t *testing.T) {
 	var sawAuth, sawUserAgent string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

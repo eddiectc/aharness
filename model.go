@@ -180,6 +180,7 @@ type Dialect string
 const (
 	DialectChat      Dialect = "openai-chat"
 	DialectResponses Dialect = "openai-responses"
+	DialectGemini    Dialect = "gemini"
 	DialectCustom    Dialect = "custom"
 )
 
@@ -230,9 +231,9 @@ func normalizeSpec(spec ModelSpec) (ModelSpec, error) {
 		spec.Dialect = DialectCustom
 	}
 	switch spec.Dialect {
-	case DialectChat, DialectResponses, DialectCustom:
+	case DialectChat, DialectResponses, DialectGemini, DialectCustom:
 	default:
-		return ModelSpec{}, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "must be openai-chat, openai-responses, or custom"}
+		return ModelSpec{}, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "must be openai-chat, openai-responses, gemini, or custom"}
 	}
 	if spec.ContextWindow <= 0 {
 		return ModelSpec{}, &ConfigError{Field: "Model.Spec.ContextWindow", Detail: "must be positive"}
@@ -265,8 +266,8 @@ func validateEndpoint(raw string) error {
 	return model.ValidateBaseURL(raw)
 }
 
-// OpenAIModelOptions configures a built-in Chat Completions or Responses
-// adapter for an explicit OpenAI-compatible endpoint.
+// OpenAIModelOptions configures a built-in Chat Completions, Responses, or
+// Gemini generateContent adapter for an explicit endpoint.
 type OpenAIModelOptions struct {
 	Spec       ModelSpec
 	APIKey     string
@@ -282,8 +283,10 @@ type OpenAIModelOptions struct {
 	DisableStreamLoopGuard bool
 }
 
-// OpenAIModel builds a Chat Completions or Responses adapter. Spec.BaseURL is
-// the endpoint. DialectCustom is for caller-supplied models.
+// OpenAIModel builds a Chat Completions, Responses, or Gemini generateContent
+// adapter. Spec.BaseURL is the endpoint; for Gemini it is the model resource
+// URL before the :generateContent / :streamGenerateContent suffix.
+// DialectCustom is for caller-supplied models.
 func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 	spec, err := normalizeSpec(opts.Spec)
 	if err != nil {
@@ -293,7 +296,7 @@ func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 		return nil, &ConfigError{Field: "Model.Spec.ID", Detail: "is required"}
 	}
 	if spec.BaseURL == "" {
-		return nil, &ConfigError{Field: "Model.Spec.BaseURL", Detail: "is required for the OpenAI adapter"}
+		return nil, &ConfigError{Field: "Model.Spec.BaseURL", Detail: "is required for a built-in adapter"}
 	}
 	if strings.TrimSpace(opts.UserAgent) == "" {
 		return nil, &ConfigError{Field: "Model.UserAgent", Detail: "is required"}
@@ -318,8 +321,17 @@ func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 			responses = responses.WithStreamLoopGuard(false)
 		}
 		completer = wrapInternalCompleter(responses)
+	case DialectGemini:
+		gemini := model.NewGeminiWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient)
+		if opts.StreamIdleTimeout > 0 {
+			gemini = gemini.WithStreamIdleTimeout(opts.StreamIdleTimeout)
+		}
+		if opts.DisableStreamLoopGuard {
+			gemini = gemini.WithStreamLoopGuard(false)
+		}
+		completer = wrapInternalCompleter(gemini)
 	default:
-		return nil, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "OpenAIModel supports openai-chat or openai-responses"}
+		return nil, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "OpenAIModel supports openai-chat, openai-responses, or gemini"}
 	}
 	return &ModelConfig{Spec: spec, Completer: completer}, nil
 }
@@ -624,6 +636,8 @@ func (a *builtinModelAdapter) newCompleter(sessionID string) Model {
 	case *model.OpenAIChat:
 		return wrapInternalCompleter(completer.WithSessionID(sessionID))
 	case *model.OpenAIResponses:
+		return wrapInternalCompleter(completer.WithSessionID(sessionID))
+	case *model.Gemini:
 		return wrapInternalCompleter(completer.WithSessionID(sessionID))
 	default:
 		return a

@@ -37,6 +37,17 @@ func TestAdapterStreamingClientsHaveNoTotalTimeout(t *testing.T) {
 	if got := responses.transport.headerTimeout; got != 90*time.Second {
 		t.Errorf("header timeout = %v, want 90s", got)
 	}
+
+	gemini := NewGemini("", testToken, testSessionID, testVersion, 90*time.Second)
+	if got := gemini.transport.client.Timeout; got != 90*time.Second {
+		t.Errorf("gemini buffered timeout = %v, want 90s", got)
+	}
+	if got := gemini.transport.streamClient.Timeout; got != 0 {
+		t.Errorf("gemini streaming timeout = %v, want 0", got)
+	}
+	if got := gemini.transport.headerTimeout; got != 90*time.Second {
+		t.Errorf("gemini header timeout = %v, want 90s", got)
+	}
 }
 
 func TestAdapterSuppliedClientUsedExactly(t *testing.T) {

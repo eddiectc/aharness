@@ -117,9 +117,11 @@ surface, field-level rules, and compatibility rules are in
   `Agent.Transcript` read a display transcript from a byte snapshot without the
   session lock, so a running session stays readable. See
   [architecture §3.3](docs/architecture/packages.md#33-host-observation-contracts).
-- **Models and identity.** `OpenAIModel` builds a Chat Completions or Responses
-  adapter for an explicit endpoint, `DiscoverModel` and `ListModels` resolve
-  models and limits from the [models.dev](https://models.dev) catalog, and
+- **Models and identity.** `OpenAIModel` builds a Chat Completions, Responses,
+  or Gemini generateContent adapter for an explicit endpoint, including a
+  Gemini model resource base URL and explicit overrides; `DiscoverModel` and
+  `ListModels` resolve models and limits from the
+  [models.dev](https://models.dev) catalog, and
   `CustomModel` wraps any `Model`; implement the optional `StreamingModel` to
   emit deltas. `Config.UserAgent`, `OpenAIModelOptions.UserAgent`, and
   `CatalogConfig.UserAgent` are required when that caller runs: the SDK sends
