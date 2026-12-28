@@ -8,6 +8,19 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.17.0] - 2026-12-28
+
+This is a minor release before `v1.0.0` that adds a native Gemini
+`generateContent` dialect, so `@ai-sdk/google` / `generate-content` models use
+the Google-native route and thought-signature continuation instead of the
+OpenAI Chat translation. It is additive at the session schema level: the
+envelope stays `v=2`, and `toolset-v6` is unchanged. `go.mod` is unchanged.
+
+The real-provider smoke against the hosted Gemini route is pending: no live
+call was made, so the route's auth scheme, `thinkingLevel` casing and values,
+`functionResponse` body shape, and usage totals remain unverified against the
+gateway. Fake-provider tests cover mapping and continuation.
+
 ### Added
 
 - Native Gemini `generateContent` adapter (`model.Gemini`, `model.NewGemini`,
