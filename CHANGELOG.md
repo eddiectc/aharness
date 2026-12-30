@@ -8,6 +8,36 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.18.0] - 2026-12-30
+
+This is a minor release before `v1.0.0` that adds an OpenAI-compatible
+`/v1/models` catalog source and accepts discovered catalog base URLs on any
+safe HTTPS host. It is additive: no session schema, prompt, tool grant,
+projection, or concurrency contract changed, and `go.mod` is unchanged.
+
+### Added
+
+- `model.OpenAIModelsSource` (`NewOpenAIModelsSource`, `OpenAIModelsOptions`,
+  `OpenAIModelDefaults`) loads model IDs from an authenticated
+  OpenAI-compatible `/v1/models` endpoint and normalizes them into
+  `CatalogModel` entries
+  ([#103](https://github.com/eddiectc/aharness/issues/103)). The source reuses
+  the catalog safety and cache contract (HTTPS except loopback, bounded reads,
+  timeout, ETag/TTL refresh, stale fallback, atomic cache). Because
+  `/v1/models` omits capability metadata, missing required fields are marked
+  unavailable with explicit reasons unless supplied by defaults, per-model
+  overrides, or seeded catalog metadata.
+
+### Fixed
+
+- Discovered catalog base URLs are accepted when they satisfy the existing
+  safety checks (HTTPS, host present, no userinfo, query, fragment, or opaque
+  form), instead of being restricted to `opencode.ai`
+  ([#102](https://github.com/eddiectc/aharness/issues/102)). This keeps
+  request-side and catalog-side validation aligned, so models.dev providers such
+  as unorouter are usable, including Gemini model resource URLs on non-opencode
+  hosts.
+
 ## [v0.17.0] - 2026-12-28
 
 This is a minor release before `v1.0.0` that adds a native Gemini
