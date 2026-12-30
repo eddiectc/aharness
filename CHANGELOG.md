@@ -8,6 +8,20 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.18.1] - 2026-12-30
+
+This is a patch release before `v1.0.0` that fixes a flaky `web_fetch`
+cancellation test and keeps the affected tests hermetic.
+
+### Fixed
+
+- `web_fetch` body-read failures now classify a canceled or expired request
+  context as `canceled`/`timeout` instead of `fetch_failed`
+  ([#107](https://github.com/eddiectc/aharness/pull/107)). The
+  `TestWebFetchTimeout` and `TestWebFetchCanceled` tests also use local
+  `httptest` server URLs instead of an external IP, so they do not reach the
+  network.
+
 ## [v0.18.0] - 2026-12-30
 
 This is a minor release before `v1.0.0` that adds an OpenAI-compatible
