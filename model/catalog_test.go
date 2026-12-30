@@ -440,8 +440,8 @@ func TestCatalogFixtureNormalization(t *testing.T) {
 			want: CatalogModel{
 				ID: "wrong-host", Name: "Wrong Host", Provider: testProvider,
 				NativeSDK: "@ai-sdk/openai-compatible", NativeDialect: "chat-completions",
-				Dialect: DialectChat, ContextWindow: 200000, ToolCall: true,
-				Unavailable: "base URL host must be opencode.ai",
+				Dialect: DialectChat, BaseURL: "https://evil.example/v1",
+				ContextWindow: 200000, ToolCall: true,
 			},
 		},
 		{
@@ -469,7 +469,7 @@ func TestCatalogFixtureNormalization(t *testing.T) {
 	}
 
 	usable := catalog.Usable()
-	if got, want := len(usable), 10; got != want {
+	if got, want := len(usable), 11; got != want {
 		t.Errorf("usable models = %d, want %d", got, want)
 	}
 	for i := 1; i < len(usable); i++ {
@@ -588,14 +588,17 @@ func TestCatalogGeminiRoute(t *testing.T) {
 			t.Errorf("unavailable = %q, want missing base URL", got.Unavailable)
 		}
 	})
-	t.Run("untrusted host", func(t *testing.T) {
-		catalog, err := parseCatalog(body(`,"api":"https://evil.example/google/v1beta"`), testProvider, DefaultCatalogURL)
+	t.Run("other host", func(t *testing.T) {
+		catalog, err := parseCatalog(body(`,"api":"https://api.unorouter.com/openai/v1"`), testProvider, DefaultCatalogURL)
 		if err != nil {
 			t.Fatalf("parseCatalog: %v", err)
 		}
 		got := catalog.Models["gemini-4-argon"]
-		if got.Unavailable != "base URL host must be opencode.ai" {
-			t.Errorf("unavailable = %q, want host rejection", got.Unavailable)
+		if want := "https://api.unorouter.com/openai/v1/models/gemini-4-argon"; got.BaseURL != want {
+			t.Errorf("BaseURL = %q, want %q", got.BaseURL, want)
+		}
+		if !got.Usable() {
+			t.Errorf("model unavailable: %q", got.Unavailable)
 		}
 	})
 }
@@ -622,7 +625,10 @@ func TestDiscoveredBaseURL(t *testing.T) {
 		want    string
 		wantErr string
 	}{
-		{name: "valid", raw: "https://opencode.ai/inference/go/openai/v1", want: "https://opencode.ai/inference/go/openai/v1"},
+		{name: "valid opencode", raw: "https://opencode.ai/inference/go/openai/v1", want: "https://opencode.ai/inference/go/openai/v1"},
+		{name: "valid other host", raw: "https://api.unorouter.com/v1", want: "https://api.unorouter.com/v1"},
+		{name: "valid subdomain", raw: "https://api.opencode.ai/v1", want: "https://api.opencode.ai/v1"},
+		{name: "valid port", raw: "https://opencode.ai:8443/v1", want: "https://opencode.ai:8443/v1"},
 		{name: "missing", wantErr: "missing base URL"},
 		{name: "http", raw: "http://opencode.ai/v1", wantErr: "https"},
 		{name: "no host", raw: "https:///v1", wantErr: "host"},
@@ -630,11 +636,8 @@ func TestDiscoveredBaseURL(t *testing.T) {
 		{name: "query", raw: "https://opencode.ai/v1?key=value", wantErr: "query or fragment"},
 		{name: "empty query", raw: "https://opencode.ai/v1?", wantErr: "query or fragment"},
 		{name: "fragment", raw: "https://opencode.ai/v1#fragment", wantErr: "query or fragment"},
-		{name: "wrong host", raw: "https://evil.example/v1", wantErr: "opencode.ai"},
-		{name: "subdomain", raw: "https://api.opencode.ai/v1", wantErr: "opencode.ai"},
-		{name: "suffix", raw: "https://opencode.ai.evil.example/v1", wantErr: "opencode.ai"},
-		{name: "port", raw: "https://opencode.ai:8443/v1", wantErr: "opencode.ai"},
 		{name: "invalid", raw: "https://opencode.ai/%zz", wantErr: "invalid base URL"},
+		{name: "opaque", raw: "https:opencode.ai/v1", wantErr: "invalid base URL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1186,7 +1189,7 @@ func TestCatalogSourceCorruptCacheIsIgnored(t *testing.T) {
 				cached := base(source)
 				for i := range cached.Models {
 					if cached.Models[i].Unavailable == "" {
-						cached.Models[i].BaseURL = "https://attacker.example/v1"
+						cached.Models[i].BaseURL = "http://attacker.example/v1"
 						break
 					}
 				}
