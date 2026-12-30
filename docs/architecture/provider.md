@@ -36,10 +36,10 @@ is excluded from tool environments; v1 does not discover credentials.
 ## 2.1 Wire format and SDKs
 
 The dialect adapters use plain HTTP against the resolved catalog base URL.
-For `opencode-go`, a discovered base URL must be HTTPS with host `opencode.ai`
-and no userinfo, query, or fragment. The documented new-session OpenAI base is
-`https://opencode.ai/inference/go/openai/v1`; a Google entry resolves to its
-model resource route, for example
+A discovered `opencode-go` base URL must be a safe HTTPS URL: hierarchical,
+with a host, and no userinfo, query, or fragment. The documented new-session
+OpenAI base is `https://opencode.ai/inference/go/openai/v1`; a Google entry
+resolves to its model resource route, for example
 `https://opencode.ai/inference/go/google/v1beta/models/gemini-4-argon`. An
 explicit `ModelSpec.BaseURL` wins over discovery and may use any valid HTTP(S)
 host, including loopback test servers. Existing sessions keep their recorded
@@ -66,7 +66,7 @@ Anthropic models still use the OpenAI Chat base URL and adapter: OpenCode
 documents that every text model also works through the other APIs, so those
 models are translated through Chat. Google models use the native Gemini
 adapter against the catalog's model-level Google base plus `/models/<id>`; a
-missing or untrusted model-level Google base marks the model unavailable.
+missing or unsafe model-level Google base marks the model unavailable.
 Unknown SDKs fail closed: the model is unavailable and an explicit selection
 reports the SDK. The native protocol and SDK are retained on the catalog record
 for display and diagnostics. If a model misbehaves through a dialect, fix that

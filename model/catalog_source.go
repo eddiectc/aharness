@@ -787,9 +787,6 @@ func discoveredBaseURL(raw string) (string, string) {
 	if parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return "", "base URL must not include a query or fragment"
 	}
-	if parsed.Hostname() != "opencode.ai" || parsed.Port() != "" {
-		return "", "base URL host must be opencode.ai"
-	}
 	return raw, ""
 }
 
