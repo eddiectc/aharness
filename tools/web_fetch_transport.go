@@ -98,7 +98,7 @@ func (f *builtinFetcher) Fetch(ctx context.Context, target *url.URL) (fetchResul
 			followed++
 			continue
 		}
-		return f.readResponse(current, resp)
+		return f.readResponse(ctx, current, resp)
 	}
 }
 
@@ -176,7 +176,7 @@ func (f *builtinFetcher) redirect(ctx context.Context, from *url.URL, resp *http
 
 // readResponse applies the status, size, encoding, and content-type policy and
 // returns the provider-neutral result.
-func (f *builtinFetcher) readResponse(target *url.URL, resp *http.Response) (fetchResult, error) {
+func (f *builtinFetcher) readResponse(ctx context.Context, target *url.URL, resp *http.Response) (fetchResult, error) {
 	contentType := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		drainWebBody(resp.Body)
@@ -206,7 +206,7 @@ func (f *builtinFetcher) readResponse(target *url.URL, resp *http.Response) (fet
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxWebBodyBytes+1))
 	closeErr := resp.Body.Close()
 	if err != nil {
-		return fetchResult{}, f.readError(target, err)
+		return fetchResult{}, f.readError(ctx, target, err)
 	}
 	// A close error cannot change an already complete body.
 	_ = closeErr
@@ -243,7 +243,10 @@ func (f *builtinFetcher) readResponse(target *url.URL, resp *http.Response) (fet
 }
 
 // readError classifies a body-read failure.
-func (f *builtinFetcher) readError(target *url.URL, err error) error {
+func (f *builtinFetcher) readError(ctx context.Context, target *url.URL, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	if isWebTimeout(err) {
 		return webErrorf(CodeTimeout, "web_fetch: read %s timed out after %s", target, f.timeout)
 	}

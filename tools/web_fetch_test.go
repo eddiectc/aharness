@@ -12,7 +12,6 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 )
 
@@ -713,43 +712,41 @@ func TestWebFetchInvalidArgs(t *testing.T) {
 }
 
 func TestWebFetchTimeout(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain")
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		}))
-		r := newWebFetchRegistry(t, server, Options{WebTimeout: 50 * time.Millisecond})
-		res := fetch(t, r, `{"url":"http://93.184.216.34/"}`)
-		if res.Code != CodeTimeout {
-			t.Fatalf("code = %s (%s), want timeout", res.Code, res.Error)
-		}
-	})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	r := newWebFetchRegistry(t, server, Options{WebTimeout: 50 * time.Millisecond})
+	res := fetch(t, r, `{"url":"`+server.URL+`/"}`)
+	if res.Code != CodeTimeout {
+		t.Fatalf("code = %s (%s), want timeout", res.Code, res.Error)
+	}
 }
 
 func TestWebFetchCanceled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		started := make(chan struct{})
-		server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/plain")
-			w.(http.Flusher).Flush()
-			close(started)
-			<-r.Context().Done()
-		}))
-		r := newWebFetchRegistry(t, server, Options{})
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := make(chan Result, 1)
-		go func() {
-			done <- r.Execute(ctx, "web_fetch", json.RawMessage(`{"url":"http://93.184.216.34/"}`))
-		}()
-		<-started
-		cancel()
-		res := <-done
-		if res.Code != CodeCanceled {
-			t.Fatalf("code = %s (%s), want canceled", res.Code, res.Error)
-		}
-	})
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	r := newWebFetchRegistry(t, server, Options{})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Result, 1)
+	go func() {
+		done <- r.Execute(ctx, "web_fetch", json.RawMessage(`{"url":"`+server.URL+`/"}`))
+	}()
+	<-started
+	cancel()
+	res := <-done
+	if res.Code != CodeCanceled {
+		t.Fatalf("code = %s (%s), want canceled", res.Code, res.Error)
+	}
 }
 
 func TestWebFetchDetailsShape(t *testing.T) {
