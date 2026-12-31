@@ -41,6 +41,15 @@ changes are called out under **Changed** and **Removed**.
   unchanged; a live gateway smoke is pending and fake-provider tests cover the
   request body.
 
+- Chat Completions, Responses, Gemini, and Anthropic Messages measure time to
+  first token for streamed and buffered responses, including tool-argument
+  deltas ([#111](https://github.com/eddiectc/aharness/issues/111)). Completion
+  events expose `FirstTokenLatency`; assistant history and transcripts expose
+  it alongside `Latency` even for tool-only responses. `Result` keeps both
+  timings from the latest response in the current run. `model_response` events
+  record `first_token_ms` alongside `latency_ms`. The session schema stays v2,
+  and older logs read the missing field as zero.
+
 ## [v0.18.1] - 2026-12-30
 
 This is a patch release before `v1.0.0` that fixes a flaky `web_fetch`

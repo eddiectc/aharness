@@ -282,7 +282,8 @@ type chatStreamCall struct {
 // Complete sends one canonical request through the Chat Completions wire
 // format and maps the first choice back into the canonical response.
 func (a *OpenAIChat) Complete(ctx context.Context, req Request) (Response, error) {
-	body, err := a.transport.post(ctx, a.payload(req))
+	payload := a.payload(req)
+	body, started, err := a.transport.post(ctx, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -290,6 +291,7 @@ func (a *OpenAIChat) Complete(ctx context.Context, req Request) (Response, error
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 	a.rememberContinuation(completion.Response, completion.reasoning)
 	return completion.Response, nil
 }
@@ -303,7 +305,7 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 	payload.StreamOptions = &chatStreamOptions{IncludeUsage: true}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStream(streamCtx, cancel, payload)
+	resp, started, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -316,16 +318,19 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 		if err != nil {
 			return Response{}, err
 		}
+		completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 		a.rememberContinuation(completion.Response, completion.reasoning)
 		return completion.Response, nil
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeChatStreamFull(resp.Body, stream, a.transport.loopGuard)
+	timer := firstTokenTimer{started: started}
+	completion, err := consumeChatStreamFull(resp.Body, stream, a.transport.loopGuard, &timer)
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = timer.latency()
 	a.rememberContinuation(completion.Response, completion.reasoning)
 	return completion.Response, nil
 }
@@ -425,14 +430,14 @@ func decodeChatCompletion(body []byte) (chatCompletion, error) {
 // consumeChatStream returns the canonical response for callers that do not
 // need the adapter-owned continuation copy.
 func consumeChatStream(r io.Reader, stream StreamHandler) (Response, error) {
-	completion, err := consumeChatStreamFull(r, stream, true)
+	completion, err := consumeChatStreamFull(r, stream, true, nil)
 	if err != nil {
 		return Response{}, err
 	}
 	return completion.Response, nil
 }
 
-func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled bool) (chatCompletion, error) {
+func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled bool, timer *firstTokenTimer) (chatCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		text          strings.Builder
@@ -488,6 +493,7 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled b
 			if delta == "" {
 				continue
 			}
+			timer.mark()
 			if raw := acceptText(wireReasoning.Len(), maxContinuationBytes, delta); raw != "" {
 				wireReasoning.WriteString(raw)
 			}
@@ -501,6 +507,7 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled b
 			}
 		}
 		if delta := choice.Delta.Content; delta != "" {
+			timer.mark()
 			if text.Len()+argBytes+len(delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 			}
@@ -534,6 +541,7 @@ func consumeChatStreamFull(r io.Reader, stream StreamHandler, loopGuardEnabled b
 				acc.name = fragment.Function.Name
 			}
 			if fragment.Function.Arguments != "" {
+				timer.mark()
 				if text.Len()+argBytes+len(fragment.Function.Arguments) > MaxCanonicalResponse {
 					return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 				}

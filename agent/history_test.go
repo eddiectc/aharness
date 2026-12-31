@@ -25,6 +25,45 @@ func histEvent(t *testing.T, seq uint64, typ session.EventType, turn int, payloa
 	return ev
 }
 
+func TestHistoryLegacyModelResponseHasZeroFirstTokenLatency(t *testing.T) {
+	ev := histEvent(t, 1, session.TypeModelResponse, 1, json.RawMessage(`{"text":"legacy answer","finish_reason":"stop","usage":{},"latency_ms":23,"attempt":1,"streamed":false}`))
+	items, err := History([]session.Event{ev})
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("History items = %d, want 1", len(items))
+	}
+	item := items[0]
+	if item.Kind != HistoryAssistant || item.Text != "legacy answer" || item.Latency != 23*time.Millisecond || item.FirstTokenLatency != 0 {
+		t.Fatalf("History = %+v, want legacy assistant item with 23ms latency and zero first-token latency", items)
+	}
+}
+
+func TestHistoryPreservesToolOnlyResponseTiming(t *testing.T) {
+	events := []session.Event{
+		histEvent(t, 1, session.TypeModelResponse, 1, modelResponseData{
+			ToolCalls: []loggedToolCall{{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{}`)}},
+			Usage:     model.Usage{OutputTokens: 2, Reported: true}, LatencyMS: 37, FirstTokenMS: 11, Streamed: true,
+		}),
+		histEvent(t, 2, session.TypeToolResult, 1, toolResultData{CallID: "call_1", OK: true, Code: tools.CodeOK}),
+	}
+	items, err := History(events)
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("History = %+v, want an assistant metadata item and a tool item", items)
+	}
+	item := items[0]
+	if item.Kind != HistoryAssistant || item.Text != "" || item.Latency != 37*time.Millisecond || item.FirstTokenLatency != 11*time.Millisecond || item.Usage.OutputTokens != 2 {
+		t.Errorf("assistant item = %+v, want empty text, 37ms latency, 11ms first-token latency, and 2 output tokens", item)
+	}
+	if tool := items[1]; tool.Kind != HistoryTool || tool.CallID != "call_1" || tool.Pending || !tool.OK {
+		t.Errorf("tool item = %+v, want the paired call_1 result", tool)
+	}
+}
+
 func TestHistoryMultipleRunsAndToolPairing(t *testing.T) {
 	exitCode := 0
 	events := []session.Event{

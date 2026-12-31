@@ -191,6 +191,7 @@ func (r *Runner) recordResponse(comp completion, turn int, costMicroUSD *int64) 
 		Usage:        comp.resp.Usage,
 		CostMicroUSD: costMicroUSD,
 		LatencyMS:    comp.latency.Milliseconds(),
+		FirstTokenMS: comp.resp.FirstTokenLatency.Milliseconds(),
 		Attempt:      comp.attempt,
 		Streamed:     comp.streamed,
 	})

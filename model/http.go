@@ -149,18 +149,13 @@ func newHTTPTransportForTarget(target, token, sessionID, userAgent string, timeo
 }
 
 // post marshals payload, performs one POST, and returns the capped response
-// body for dialect-specific decoding. HTTP and transport failures are
-// normalized into the typed errors the retry policy consumes.
-func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, error) {
-	return t.postAt(ctx, t.url, payload)
-}
-
-// postAt is post for a caller-chosen request target.
-func (t *httpTransport) postAt(ctx context.Context, target string, payload any) ([]byte, error) {
-	started := time.Now()
-	resp, err := t.do(ctx, target, payload, false)
+// body for dialect-specific decoding and the request start time. HTTP and
+// transport failures are normalized into the typed errors the retry policy
+// consumes.
+func (t *httpTransport) post(ctx context.Context, payload any) ([]byte, time.Time, error) {
+	resp, started, err := t.do(ctx, t.url, payload, false)
 	if err != nil {
-		return nil, err
+		return nil, started, err
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -170,17 +165,17 @@ func (t *httpTransport) postAt(ctx context.Context, target string, payload any) 
 	body, err := io.ReadAll(io.LimitReader(counting, maxResponseBody+1))
 	if err != nil {
 		if t.timeout > 0 && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return nil, &TransportError{Err: fmt.Errorf("read provider response: total http timeout after %s (%d bytes received): %w", time.Since(started).Round(time.Millisecond), counting.n, err)}
+			return nil, started, &TransportError{Err: fmt.Errorf("read provider response: total http timeout after %s (%d bytes received): %w", time.Since(started).Round(time.Millisecond), counting.n, err)}
 		}
-		return nil, &TransportError{Err: fmt.Errorf("read provider response: %w", err)}
+		return nil, started, &TransportError{Err: fmt.Errorf("read provider response: %w", err)}
 	}
 	if len(body) > maxResponseBody {
-		return nil, &ProtocolError{Err: fmt.Errorf("provider response exceeds %d bytes", maxResponseBody)}
+		return nil, started, &ProtocolError{Err: fmt.Errorf("provider response exceeds %d bytes", maxResponseBody)}
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, t.responseError(resp, body)
+		return nil, started, t.responseError(resp, body)
 	}
-	return body, nil
+	return body, started, nil
 }
 
 // postStream performs one POST and returns the open response for SSE
@@ -189,16 +184,15 @@ func (t *httpTransport) postAt(ctx context.Context, target string, payload any) 
 // error. The caller closes the body. The idle wrapper's elapsed time is
 // measured from before the request, so a caller-supplied client's total
 // timeout is reported against the bound that actually fired.
-func (t *httpTransport) postStream(ctx context.Context, cancel context.CancelFunc, payload any) (*http.Response, error) {
+func (t *httpTransport) postStream(ctx context.Context, cancel context.CancelFunc, payload any) (*http.Response, time.Time, error) {
 	return t.postStreamAt(ctx, cancel, t.url, payload)
 }
 
 // postStreamAt is postStream for a caller-chosen request target.
-func (t *httpTransport) postStreamAt(ctx context.Context, cancel context.CancelFunc, target string, payload any) (*http.Response, error) {
-	started := time.Now()
-	resp, err := t.do(ctx, target, payload, true)
+func (t *httpTransport) postStreamAt(ctx context.Context, cancel context.CancelFunc, target string, payload any) (*http.Response, time.Time, error) {
+	resp, started, err := t.do(ctx, target, payload, true)
 	if err != nil {
-		return nil, err
+		return nil, started, err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		// The streaming client carries no total timeout, so the error
@@ -208,18 +202,18 @@ func (t *httpTransport) postStreamAt(ctx context.Context, cancel context.CancelF
 		readCancel()
 		_ = resp.Body.Close()
 		if readErr != nil {
-			return nil, &TransportError{Err: fmt.Errorf("read provider error response: %w", readErr)}
+			return nil, started, &TransportError{Err: fmt.Errorf("read provider error response: %w", readErr)}
 		}
 		if len(body) > maxErrorBody {
 			body = body[:maxErrorBody]
 		}
-		return nil, t.responseError(resp, body)
+		return nil, started, t.responseError(resp, body)
 	}
 	resp.Body = &idleReadCloser{
 		Reader: t.idleBody(ctx, cancel, resp.Body, started),
 		closer: resp.Body,
 	}
-	return resp, nil
+	return resp, started, nil
 }
 
 // idleReadCloser pairs the idle-bounded reader with the response body it
@@ -231,17 +225,17 @@ type idleReadCloser struct {
 
 func (c *idleReadCloser) Close() error { return c.closer.Close() }
 
-func (t *httpTransport) do(ctx context.Context, target string, payload any, stream bool) (*http.Response, error) {
+func (t *httpTransport) do(ctx context.Context, target string, payload any, stream bool) (*http.Response, time.Time, error) {
 	if strings.TrimSpace(t.userAgent) == "" {
-		return nil, &ProtocolError{Err: ErrUserAgentRequired}
+		return nil, time.Time{}, &ProtocolError{Err: ErrUserAgentRequired}
 	}
 	requestBody, err := jsonv2.Marshal(payload)
 	if err != nil {
-		return nil, &ProtocolError{Err: fmt.Errorf("encode provider request: %w", err)}
+		return nil, time.Time{}, &ProtocolError{Err: fmt.Errorf("encode provider request: %w", err)}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(requestBody))
 	if err != nil {
-		return nil, &TransportError{Err: fmt.Errorf("build provider request: %w", err)}
+		return nil, time.Time{}, &TransportError{Err: fmt.Errorf("build provider request: %w", err)}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if t.token != "" {
@@ -268,14 +262,14 @@ func (t *httpTransport) do(ctx context.Context, target string, payload any, stre
 			elapsed := time.Since(started).Round(time.Millisecond)
 			switch {
 			case stream && t.headerTimeout > 0:
-				return nil, &TransportError{Err: fmt.Errorf("await provider response headers: response header timeout after %s: %w", elapsed, err)}
+				return nil, started, &TransportError{Err: fmt.Errorf("await provider response headers: response header timeout after %s: %w", elapsed, err)}
 			case t.timeout > 0:
-				return nil, &TransportError{Err: fmt.Errorf("await provider response: total http timeout after %s: %w", elapsed, err)}
+				return nil, started, &TransportError{Err: fmt.Errorf("await provider response: total http timeout after %s: %w", elapsed, err)}
 			}
 		}
-		return nil, &TransportError{Err: err}
+		return nil, started, &TransportError{Err: err}
 	}
-	return resp, nil
+	return resp, started, nil
 }
 
 // responseError converts a non-2xx response and its capped body into a typed

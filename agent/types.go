@@ -389,6 +389,10 @@ type Result struct {
 	// Duration is the run's wall-clock time, matching run_end.
 	Duration time.Duration
 	Err      error
+	// Latency and FirstTokenLatency describe the last recorded model response
+	// in this run. Both are zero if no response was recorded.
+	Latency           time.Duration
+	FirstTokenLatency time.Duration
 }
 
 // Projection is the model input rebuilt from the event log.

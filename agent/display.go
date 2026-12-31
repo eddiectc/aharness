@@ -68,6 +68,9 @@ type ResponseCompleted struct {
 	Usage        model.Usage
 	Latency      time.Duration
 	Streamed     bool
+	// FirstTokenLatency is the duration recorded in model_response, at
+	// millisecond precision. Zero also covers models without timing.
+	FirstTokenLatency time.Duration
 	// Cumulative fields include this response and everything earlier in the
 	// session, so a host progress view needs no separate accounting. They are
 	// the same values the terminal Result reports unless a later turn changes

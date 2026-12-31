@@ -20,7 +20,7 @@ const (
 	TranscriptRun TranscriptKind = "run"
 	// TranscriptUser is a task, steering line, or hint.
 	TranscriptUser TranscriptKind = "user"
-	// TranscriptAssistant is assistant text, as markdown source.
+	// TranscriptAssistant is a model response with optional markdown text.
 	TranscriptAssistant TranscriptKind = "assistant"
 	// TranscriptTool is a tool call or its paired result.
 	TranscriptTool TranscriptKind = "tool"
@@ -63,6 +63,10 @@ type TranscriptItem struct {
 	Duration   time.Duration
 	Turns      int
 	Usage      Usage
+	// Latency and FirstTokenLatency are the recorded response timings on
+	// TranscriptAssistant items, at millisecond precision.
+	Latency           time.Duration
+	FirstTokenLatency time.Duration
 }
 
 // Transcript reads the display transcript of any session under stateDir: a
@@ -136,5 +140,8 @@ func transcriptItem(item agent.HistoryItem) TranscriptItem {
 		Duration:   item.Duration,
 		Turns:      item.Turns,
 		Usage:      fromInternalUsage(item.Usage),
+
+		Latency:           item.Latency,
+		FirstTokenLatency: item.FirstTokenLatency,
 	}
 }

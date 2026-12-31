@@ -169,6 +169,7 @@ func TestAnthropicComplete(t *testing.T) {
 			Reported:              true,
 		},
 	}
+	want.FirstTokenLatency = got.FirstTokenLatency
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Response = %#v, want %#v", got, want)
 	}
@@ -501,6 +502,7 @@ func TestAnthropicCompleteStream(t *testing.T) {
 		},
 		Streamed: true,
 	}
+	want.FirstTokenLatency = resp.FirstTokenLatency
 	if !reflect.DeepEqual(resp, want) {
 		t.Errorf("Response = %#v, want %#v", resp, want)
 	}
@@ -820,7 +822,7 @@ func TestAnthropicStreamProtocolErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := consumeAnthropicStream(strings.NewReader(tc.body), StreamHandler{}, testToken, true)
+			_, err := consumeAnthropicStream(strings.NewReader(tc.body), StreamHandler{}, testToken, true, nil)
 			if err == nil {
 				t.Fatal("consumeAnthropicStream() error = nil, want protocol error")
 			}
@@ -833,7 +835,7 @@ func TestAnthropicStreamProviderErrorsAndPartial(t *testing.T) {
 	start := "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}\n\n"
 	t.Run("overloaded error event", func(t *testing.T) {
 		body := "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		httpErr := requireHTTPError(t, err, 529)
 		if !httpErr.Retryable() {
 			t.Error("Retryable() = false for overloaded")
@@ -841,7 +843,7 @@ func TestAnthropicStreamProviderErrorsAndPartial(t *testing.T) {
 	})
 	t.Run("authentication error redacts token", func(t *testing.T) {
 		body := "data: {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"bad " + testToken + "\"}}\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		httpErr := requireHTTPError(t, err, http.StatusUnauthorized)
 		if !errors.Is(err, ErrAuth) {
 			t.Error("errors.Is(err, ErrAuth) = false")
@@ -852,7 +854,7 @@ func TestAnthropicStreamProviderErrorsAndPartial(t *testing.T) {
 	})
 	t.Run("context overflow error event", func(t *testing.T) {
 		body := "data: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 213459 tokens > 200000 maximum\"}}\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		requireContextOverflow(t, err)
 	})
 	t.Run("error after text is a partial error", func(t *testing.T) {
@@ -860,7 +862,7 @@ func TestAnthropicStreamProviderErrorsAndPartial(t *testing.T) {
 			"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
 			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n" +
 			"data: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"boom\"}}\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		var partial *PartialError
 		if !errors.As(err, &partial) {
 			t.Fatalf("error = %T %v, want *PartialError", err, err)
@@ -880,7 +882,7 @@ func TestAnthropicStreamCaps(t *testing.T) {
 		huge := strings.Repeat("x", MaxCanonicalResponse+1)
 		body := "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
 			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + huge + "\"}}\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		if err == nil {
 			t.Fatal("consumeAnthropicStream() error = nil, want protocol error")
 		}
@@ -889,7 +891,7 @@ func TestAnthropicStreamCaps(t *testing.T) {
 	t.Run("sse event", func(t *testing.T) {
 		huge := strings.Repeat("x", maxSSEEvent+1)
 		body := "data: " + huge + "\n\n"
-		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		if err == nil {
 			t.Fatal("consumeAnthropicStream() error = nil, want protocol error")
 		}
@@ -904,7 +906,7 @@ func TestAnthropicStreamLoopAbortsEarly(t *testing.T) {
 	for range 6000 {
 		fmt.Fprintf(&body, "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":%q}}\n\n", delta)
 	}
-	_, err := consumeAnthropicStream(strings.NewReader(body.String()), StreamHandler{}, testToken, true)
+	_, err := consumeAnthropicStream(strings.NewReader(body.String()), StreamHandler{}, testToken, true, nil)
 	if !errors.Is(err, ErrStreamLoop) {
 		t.Fatalf("error = %T %v, want ErrStreamLoop", err, err)
 	}
@@ -923,7 +925,7 @@ func TestAnthropicThinkingDisplayIsCapped(t *testing.T) {
 	var emitted strings.Builder
 	resp, err := consumeAnthropicStream(strings.NewReader(body), StreamHandler{
 		Reasoning: func(delta string) error { emitted.WriteString(delta); return nil },
-	}, testToken, true)
+	}, testToken, true, nil)
 	if err != nil {
 		t.Fatalf("consumeAnthropicStream() error = %v", err)
 	}

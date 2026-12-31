@@ -178,7 +178,7 @@ it on every turn. Compaction never mutates the log.
 | `run_start` | once per run | `run_id` (UUIDv7), `resumed_from_seq`, effective provider, model, dialect, base URL, context/output limits, optional `thinking_effort`, recorded run budgets, prompt/toolset/harness versions, `interactive`, `stream`, `require_usage`, and the effective `pricing` snapshot. |
 | `user_message` | as needed | Task/hint/steering text and source (`-task`, `-task-file`, `continuation-hint`, `stuck-hint`, `todo-hint`, `steer`, `subagent-steer`, `interrupt-hint`, `loop-hint`). |
 | `model_request` | debug only | Exact projected messages, capped at 1 MiB; one per distinct projected request; includes `thinking_effort` when one was sent. |
-| `model_response` | per successful call | Text, tool calls (ID, name, arguments), finish reason, usage with cached/cache-write/reasoning subsets and `reported`, optional `cost_micro_usd`, latency, attempt, `streamed`; 1 MiB total canonical content. |
+| `model_response` | per successful call | Text, tool calls (ID, name, arguments), finish reason, usage with cached/cache-write/reasoning subsets and `reported`, optional `cost_micro_usd`, `latency_ms`, `first_token_ms`, attempt, `streamed`; 1 MiB total canonical content. |
 | `model_retry` | per retried attempt | Attempt number, error class, HTTP status, delay before the next attempt. |
 | `tool_result` | per call | Call ID, tool name, `ok`, stable code, output, error message, exit code, duration, truncated flag, and optional `images` entries (`media_type`, base64 `data`, `width`, `height`, `bytes`, `sha256`). `read_image` and a caller tool's `ToolResult.Image` are the producers, at most one entry per result. The member is additive: a reader that predates it ignores it and projects the caption instead. |
 | `compaction` | as needed | Before/after token estimate, elided result count, policy. |
@@ -188,6 +188,11 @@ it on every turn. Compaction never mutates the log.
 | `session_repair` | on resume | Discarded bytes, last good `seq`, reason. |
 | `final` | once per run | Terminal status and last assistant text for this run, if any. |
 | `run_end` | once per run | Status, reason, run turns/usage, cumulative turns/usage, duration, estimated run/cumulative cost, cost-completeness flags, and the folded `subagent_turns`/`subagent_usage`/`subagent_cost_micro_usd`/`subagent_cost_complete` totals. Child turns are excluded from the parent's turn budget; child tokens are included in the token budget. |
+
+Each `model_response` records the successful model attempt's elapsed time as
+`latency_ms` and the [adapter's first-token latency](provider.md#23-streaming)
+as `first_token_ms`, both in whole milliseconds. `first_token_ms` is additive
+in v2: logs without it read as zero, and older readers ignore it.
 
 `model_request` and `model_response` pairing is part of the session-schema
 contract. A host that needs the latest recorded attempt reads it with

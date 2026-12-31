@@ -159,6 +159,7 @@ type modelResponseData struct {
 	// priced zero-cost response.
 	CostMicroUSD *int64 `json:"cost_micro_usd,omitempty"`
 	LatencyMS    int64  `json:"latency_ms"`
+	FirstTokenMS int64  `json:"first_token_ms"`
 	Attempt      int    `json:"attempt"`
 	Streamed     bool   `json:"streamed"`
 }

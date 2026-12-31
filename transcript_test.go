@@ -69,7 +69,7 @@ func TestTranscriptRootAndChild(t *testing.T) {
 	if got := transcriptTexts(root, aharness.TranscriptUser); len(got) != 1 || got[0] != "delegate" {
 		t.Fatalf("root user items = %q", got)
 	}
-	if got := transcriptTexts(root, aharness.TranscriptAssistant); len(got) != 1 || got[0] != "parent done" {
+	if got := transcriptTexts(root, aharness.TranscriptAssistant); !reflect.DeepEqual(got, []string{"", "parent done"}) {
 		t.Fatalf("root assistant items = %q", got)
 	}
 	if names := transcriptToolNames(root); len(names) != 1 || names[0] != "delegate" {

@@ -139,6 +139,10 @@ type Response struct {
 	Usage        Usage
 	Reasoning    string
 	Streamed     bool
+	// FirstTokenLatency is the elapsed time from request issuance to the
+	// first response content. It is Go-only; models that do not measure it
+	// leave it zero.
+	FirstTokenLatency time.Duration `json:"-"`
 }
 
 // StreamHandler receives display-only deltas. Either callback may be nil.
@@ -583,12 +587,13 @@ func (a *builtinModelAdapter) CompleteStream(ctx context.Context, req Request, s
 
 func fromInternalResponse(resp model.Response) Response {
 	return Response{
-		Text:         resp.Text,
-		ToolCalls:    fromInternalToolCalls(resp.ToolCalls),
-		FinishReason: FinishReason(resp.FinishReason),
-		Usage:        fromInternalUsage(resp.Usage),
-		Reasoning:    resp.Reasoning,
-		Streamed:     resp.Streamed,
+		Text:              resp.Text,
+		ToolCalls:         fromInternalToolCalls(resp.ToolCalls),
+		FinishReason:      FinishReason(resp.FinishReason),
+		Usage:             fromInternalUsage(resp.Usage),
+		Reasoning:         resp.Reasoning,
+		Streamed:          resp.Streamed,
+		FirstTokenLatency: resp.FirstTokenLatency,
 	}
 }
 
@@ -743,12 +748,13 @@ func toInternalImages(parts []ImagePart) []model.ImagePart {
 
 func fromPublicResponse(resp Response) model.Response {
 	out := model.Response{
-		Text:         resp.Text,
-		FinishReason: model.FinishReason(resp.FinishReason),
-		Usage:        toInternalUsage(resp.Usage),
-		Reasoning:    resp.Reasoning,
-		Streamed:     resp.Streamed,
-		ToolCalls:    make([]model.ToolCall, 0, len(resp.ToolCalls)),
+		Text:              resp.Text,
+		FinishReason:      model.FinishReason(resp.FinishReason),
+		Usage:             toInternalUsage(resp.Usage),
+		Reasoning:         resp.Reasoning,
+		Streamed:          resp.Streamed,
+		FirstTokenLatency: resp.FirstTokenLatency,
+		ToolCalls:         make([]model.ToolCall, 0, len(resp.ToolCalls)),
 	}
 	for _, call := range resp.ToolCalls {
 		out.ToolCalls = append(out.ToolCalls, model.ToolCall{

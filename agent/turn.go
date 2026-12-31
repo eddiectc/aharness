@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/eddiectc/aharness/model"
 	"github.com/eddiectc/aharness/session"
@@ -270,10 +271,14 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 	if priced {
 		costMicroUSD = &cost
 	}
+	// Use the log's precision for both the live and replayed TTFT.
+	comp.resp.FirstTokenLatency = comp.resp.FirstTokenLatency.Truncate(time.Millisecond)
 	if err := r.recordResponse(comp, turn, costMicroUSD); err != nil {
 		res.Err = err
 		return r.finishTerminal(res, st, StopInternalError, "failed to record the model response")
 	}
+	res.Latency = comp.latency
+	res.FirstTokenLatency = comp.resp.FirstTokenLatency
 	cumulativeUsage := st.usage.Add(comp.resp.Usage)
 	contextTokens := st.contextTokens
 	if total := comp.resp.Usage.Total(); total > 0 {
@@ -287,19 +292,20 @@ func (r *Runner) processCompletion(ctx context.Context, res *Result, st *runStat
 		costComplete = false
 	}
 	if err := r.emit(ResponseCompleted{
-		Turn:            turn,
-		Text:            cleanText(comp.resp.Text),
-		Reasoning:       cleanText(comp.resp.Reasoning),
-		ToolCalls:       comp.resp.ToolCalls,
-		FinishReason:    comp.resp.FinishReason,
-		Usage:           comp.resp.Usage,
-		Latency:         comp.latency,
-		Streamed:        comp.streamed,
-		CumulativeTurns: st.turns + 1,
-		CumulativeUsage: cumulativeUsage,
-		ContextTokens:   contextTokens,
-		CostMicroUSD:    cumulativeCost,
-		CostComplete:    costComplete,
+		Turn:              turn,
+		Text:              cleanText(comp.resp.Text),
+		Reasoning:         cleanText(comp.resp.Reasoning),
+		ToolCalls:         comp.resp.ToolCalls,
+		FinishReason:      comp.resp.FinishReason,
+		Usage:             comp.resp.Usage,
+		Latency:           comp.latency,
+		FirstTokenLatency: comp.resp.FirstTokenLatency,
+		Streamed:          comp.streamed,
+		CumulativeTurns:   st.turns + 1,
+		CumulativeUsage:   cumulativeUsage,
+		ContextTokens:     contextTokens,
+		CostMicroUSD:      cumulativeCost,
+		CostComplete:      costComplete,
 	}); err != nil {
 		return r.failDisplay(res, st, err, "failed to display the model response")
 	}

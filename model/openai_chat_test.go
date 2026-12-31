@@ -304,6 +304,7 @@ func TestOpenAIChatCompleteCanonical(t *testing.T) {
 		FinishReason: FinishToolCalls,
 		Usage:        Usage{InputTokens: 11, OutputTokens: 7, Reported: true},
 	}
+	want.FirstTokenLatency = got.FirstTokenLatency
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Response = %#v, want %#v", got, want)
 	}

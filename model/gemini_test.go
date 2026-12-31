@@ -459,7 +459,7 @@ func TestGeminiStreamProtocolErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := consumeGeminiStream(strings.NewReader(tc.body), StreamHandler{}, testToken, true)
+			_, err := consumeGeminiStream(strings.NewReader(tc.body), StreamHandler{}, testToken, true, nil)
 			requireProtocolError(t, err)
 		})
 	}
@@ -468,7 +468,7 @@ func TestGeminiStreamProtocolErrors(t *testing.T) {
 func TestGeminiStreamProviderErrorAndPartial(t *testing.T) {
 	t.Run("provider error event", func(t *testing.T) {
 		body := "data: {\"error\":{\"code\":429,\"message\":\"slow down\",\"status\":\"RESOURCE_EXHAUSTED\"}}\n\n"
-		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		httpErr := requireHTTPError(t, err, http.StatusTooManyRequests)
 		if !httpErr.Retryable() {
 			t.Error("Retryable() = false for 429")
@@ -477,7 +477,7 @@ func TestGeminiStreamProviderErrorAndPartial(t *testing.T) {
 	t.Run("error after partial text is terminal", func(t *testing.T) {
 		body := "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}\n\n" +
 			"data: {\"error\":{\"code\":500,\"message\":\"boom\"}}\n\n"
-		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		var partial *PartialError
 		if !errors.As(err, &partial) {
 			t.Fatalf("error = %T %v, want *PartialError", err, err)
@@ -491,7 +491,7 @@ func TestGeminiStreamProviderErrorAndPartial(t *testing.T) {
 	})
 	t.Run("redacts token from error message", func(t *testing.T) {
 		body := "data: {\"error\":{\"code\":401,\"message\":\"bad " + testToken + "\"}}\n\n"
-		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true)
+		_, err := consumeGeminiStream(strings.NewReader(body), StreamHandler{}, testToken, true, nil)
 		httpErr := requireHTTPError(t, err, http.StatusUnauthorized)
 		if strings.Contains(httpErr.Error(), testToken) {
 			t.Errorf("error = %q leaked token", httpErr.Error())
@@ -505,7 +505,7 @@ func TestGeminiStreamLoopAbortsEarly(t *testing.T) {
 	for range 6000 {
 		fmt.Fprintf(&body, "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":%q}]}}]}\n\n", delta)
 	}
-	_, err := consumeGeminiStream(strings.NewReader(body.String()), StreamHandler{}, testToken, true)
+	_, err := consumeGeminiStream(strings.NewReader(body.String()), StreamHandler{}, testToken, true, nil)
 	if !errors.Is(err, ErrStreamLoop) {
 		t.Fatalf("error = %T %v, want ErrStreamLoop", err, err)
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -172,6 +173,9 @@ type Response struct {
 	Usage        Usage        `json:"usage"`
 	Reasoning    string       `json:"-"`
 	Streamed     bool         `json:"-"`
+	// FirstTokenLatency is the elapsed time from request issuance to the
+	// first response content. Zero means no timing is available.
+	FirstTokenLatency time.Duration `json:"-"`
 }
 
 // Completer is the provider-facing contract. Both dialect adapters implement

@@ -52,6 +52,9 @@ type ResponseCompleted struct {
 	Usage        Usage
 	Latency      time.Duration
 	Streamed     bool
+	// FirstTokenLatency is the duration recorded in model_response, at
+	// millisecond precision. Zero also covers models without timing.
+	FirstTokenLatency time.Duration
 	// Cumulative fields include this response and every earlier turn in the
 	// session, not a final total promise.
 	CumulativeTurns int
@@ -266,6 +269,7 @@ type EventView struct {
 	FinishReason FinishReason `json:"finish_reason,omitempty"`
 	Usage        *Usage       `json:"usage,omitempty"`
 	LatencyMS    int64        `json:"latency_ms,omitempty"`
+	FirstTokenMS int64        `json:"first_token_ms,omitzero"`
 	Streamed     bool         `json:"streamed,omitempty"`
 
 	CumulativeTurns int    `json:"cumulative_turns,omitempty"`
@@ -335,6 +339,7 @@ func ViewEvent(ev Event) EventView {
 		usage := ev.Usage
 		view.Usage = &usage
 		view.LatencyMS = ev.Latency.Milliseconds()
+		view.FirstTokenMS = ev.FirstTokenLatency.Milliseconds()
 		view.Streamed = ev.Streamed
 		view.CumulativeTurns = ev.CumulativeTurns
 		cumulative := ev.CumulativeUsage
@@ -489,20 +494,21 @@ func eventFromInternal(ev agent.DisplayEvent, session string, now time.Time) (Ev
 		return ReasoningDelta{EventMeta: meta, Text: ev.Text}, true
 	case agent.ResponseCompleted:
 		return ResponseCompleted{
-			EventMeta:       meta,
-			Turn:            ev.Turn,
-			Text:            ev.Text,
-			Reasoning:       ev.Reasoning,
-			ToolCalls:       fromInternalToolCalls(ev.ToolCalls),
-			FinishReason:    FinishReason(ev.FinishReason),
-			Usage:           fromInternalUsage(ev.Usage),
-			Latency:         ev.Latency,
-			Streamed:        ev.Streamed,
-			CumulativeTurns: ev.CumulativeTurns,
-			CumulativeUsage: fromInternalUsage(ev.CumulativeUsage),
-			ContextTokens:   ev.ContextTokens,
-			CostMicroUSD:    ev.CostMicroUSD,
-			CostComplete:    ev.CostComplete,
+			EventMeta:         meta,
+			Turn:              ev.Turn,
+			Text:              ev.Text,
+			Reasoning:         ev.Reasoning,
+			ToolCalls:         fromInternalToolCalls(ev.ToolCalls),
+			FinishReason:      FinishReason(ev.FinishReason),
+			Usage:             fromInternalUsage(ev.Usage),
+			Latency:           ev.Latency,
+			FirstTokenLatency: ev.FirstTokenLatency,
+			Streamed:          ev.Streamed,
+			CumulativeTurns:   ev.CumulativeTurns,
+			CumulativeUsage:   fromInternalUsage(ev.CumulativeUsage),
+			ContextTokens:     ev.ContextTokens,
+			CostMicroUSD:      ev.CostMicroUSD,
+			CostComplete:      ev.CostComplete,
 		}, true
 	case agent.ToolStarted:
 		return ToolStarted{EventMeta: meta, Turn: ev.Turn, Call: fromInternalToolCall(ev.Call)}, true
