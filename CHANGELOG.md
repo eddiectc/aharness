@@ -8,6 +8,8 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.19.1] - 2026-12-31
+
 ### Security
 
 - Keep Anthropic inference credentials on the configured origin for both
@@ -1236,7 +1238,8 @@ no binary, CLI, or TUI, and `go.mod` is unchanged by the release.
 - Real-provider smokes remain a release prerequisite for a stable release; the
   automated suite runs against fake providers.
 
-[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.19.1...HEAD
+[v0.19.1]: https://github.com/eddiectc/aharness/compare/v0.19.0...v0.19.1
 [v0.19.0]: https://github.com/eddiectc/aharness/compare/v0.18.1...v0.19.0
 [v0.9.0]: https://github.com/eddiectc/aharness/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/eddiectc/aharness/compare/v0.7.2...v0.8.0
