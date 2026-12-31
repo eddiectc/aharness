@@ -11,10 +11,11 @@ import (
 )
 
 type responsesRequestWire struct {
-	Model        string               `json:"model"`
-	Instructions string               `json:"instructions"`
-	Input        []responsesInputWire `json:"input"`
-	Tools        []struct {
+	Model          string               `json:"model"`
+	PromptCacheKey string               `json:"prompt_cache_key"`
+	Instructions   string               `json:"instructions"`
+	Input          []responsesInputWire `json:"input"`
+	Tools          []struct {
 		Type        string          `json:"type"`
 		Name        string          `json:"name"`
 		Description string          `json:"description"`
@@ -142,6 +143,9 @@ func checkResponsesRequest(t *testing.T, got responsesRequestWire) {
 	t.Helper()
 	if got.Model != "crouton-alpha-free" {
 		t.Errorf("model = %q, want %q", got.Model, "crouton-alpha-free")
+	}
+	if got.PromptCacheKey != testSessionID {
+		t.Errorf("prompt_cache_key = %q, want %q", got.PromptCacheKey, testSessionID)
 	}
 	if got.Instructions != "be useful" {
 		t.Errorf("instructions = %q, want %q", got.Instructions, "be useful")
@@ -405,5 +409,68 @@ func TestOpenAIResponsesOmitsUnsetOutputBudget(t *testing.T) {
 	}
 	if value, present := raw["max_output_tokens"]; present {
 		t.Errorf("max_output_tokens = %s, want absent for an unset budget", value)
+	}
+}
+
+func TestOpenAIResponsesPromptCacheKeyBody(t *testing.T) {
+	const responseBody = `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1}}`
+	const newSession = "01932f4a-7c00-7000-8000-bbbbbbbbbbbb"
+	tests := []struct {
+		name               string
+		constructorSession string
+		withSessionID      string
+		wantKey            string
+		streaming          bool
+	}{
+		{name: "buffered request", constructorSession: testSessionID, wantKey: testSessionID},
+		{name: "streaming request", constructorSession: testSessionID, wantKey: testSessionID, streaming: true},
+		{name: "buffered request without session", wantKey: ""},
+		{name: "streaming request without session", wantKey: "", streaming: true},
+		{name: "WithSessionID replaces key", constructorSession: testSessionID, withSessionID: newSession, wantKey: newSession},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var body []byte
+			var sessionHeader string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sessionHeader = r.Header.Get("x-opencode-session")
+				body, _ = readRequestBody(t, r)
+				serveJSON(t, w, http.StatusOK, responseBody)
+			}))
+			t.Cleanup(srv.Close)
+
+			adapter := NewOpenAIResponses(srv.URL, testToken, tc.constructorSession, testVersion, 0)
+			if tc.withSessionID != "" {
+				adapter = adapter.WithSessionID(tc.withSessionID)
+			}
+			req := Request{Model: "crouton-alpha-free"}
+			if tc.streaming {
+				if _, err := adapter.CompleteStream(t.Context(), req, StreamHandler{}); err != nil {
+					t.Fatalf("CompleteStream() error = %v", err)
+				}
+			} else if _, err := adapter.Complete(t.Context(), req); err != nil {
+				t.Fatalf("Complete() error = %v", err)
+			}
+			if sessionHeader != tc.wantKey {
+				t.Errorf("x-opencode-session = %q, want %q", sessionHeader, tc.wantKey)
+			}
+			var raw map[string]json.RawMessage
+			if err := jsonv2.Unmarshal(body, &raw); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			if tc.wantKey == "" {
+				if value, present := raw["prompt_cache_key"]; present {
+					t.Errorf("prompt_cache_key = %s, want absent for an empty session ID", value)
+				}
+				return
+			}
+			var got string
+			if err := jsonv2.Unmarshal(raw["prompt_cache_key"], &got); err != nil {
+				t.Fatalf("decode prompt_cache_key: %v", err)
+			}
+			if got != tc.wantKey {
+				t.Errorf("prompt_cache_key = %q, want %q", got, tc.wantKey)
+			}
+		})
 	}
 }

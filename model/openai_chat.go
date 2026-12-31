@@ -45,7 +45,8 @@ func newOpenAIChat(baseURL, token, sessionID, userAgent string, timeout time.Dur
 }
 
 // WithSessionID returns a copy of the adapter that sends the given session ID
-// in its provider header. The continuation cache is not shared, so a caller
+// in its provider header and as top-level prompt_cache_key. An empty session
+// ID omits the body field. The continuation cache is not shared, so a caller
 // must build one adapter per session.
 func (a *OpenAIChat) WithSessionID(sessionID string) *OpenAIChat {
 	transport := *a.transport
@@ -102,6 +103,7 @@ func (a *OpenAIChat) WithStreamLoopGuard(enabled bool) *OpenAIChat {
 
 type chatRequest struct {
 	Model           string             `json:"model"`
+	PromptCacheKey  string             `json:"prompt_cache_key,omitempty"`
 	Messages        []chatMessage      `json:"messages"`
 	Tools           []chatTool         `json:"tools,omitempty"`
 	MaxTokens       int                `json:"max_tokens,omitzero"`
@@ -331,6 +333,7 @@ func (a *OpenAIChat) CompleteStream(ctx context.Context, req Request, stream Str
 func (a *OpenAIChat) payload(req Request) chatRequest {
 	payload := chatRequest{
 		Model:           req.Model,
+		PromptCacheKey:  a.transport.sessionID,
 		Messages:        make([]chatMessage, 0, len(req.Messages)),
 		Tools:           make([]chatTool, 0, len(req.Tools)),
 		MaxTokens:       req.MaxOutputTokens,

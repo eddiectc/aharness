@@ -194,9 +194,10 @@ func TestOpenAIResponsesToolImageWire(t *testing.T) {
 }
 
 type chatRequestWire struct {
-	Model    string            `json:"model"`
-	Messages []chatMessageWire `json:"messages"`
-	Tools    []struct {
+	Model          string            `json:"model"`
+	PromptCacheKey string            `json:"prompt_cache_key"`
+	Messages       []chatMessageWire `json:"messages"`
+	Tools          []struct {
 		Type     string `json:"type"`
 		Function struct {
 			Name        string          `json:"name"`
@@ -312,6 +313,9 @@ func checkChatRequest(t *testing.T, got chatRequestWire) {
 	t.Helper()
 	if got.Model != "deepseek-v4.1-flash" {
 		t.Errorf("model = %q, want %q", got.Model, "deepseek-v4.1-flash")
+	}
+	if got.PromptCacheKey != testSessionID {
+		t.Errorf("prompt_cache_key = %q, want %q", got.PromptCacheKey, testSessionID)
 	}
 	if got.MaxTokens != 1024 {
 		t.Errorf("max_tokens = %d, want 1024", got.MaxTokens)
@@ -491,5 +495,68 @@ func TestOpenAIChatOmitsUnsetOutputBudget(t *testing.T) {
 	}
 	if value, present := raw["max_tokens"]; present {
 		t.Errorf("max_tokens = %s, want absent for an unset budget", value)
+	}
+}
+
+func TestOpenAIChatPromptCacheKeyBody(t *testing.T) {
+	const responseBody = `{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`
+	const newSession = "01932f4a-7c00-7000-8000-bbbbbbbbbbbb"
+	tests := []struct {
+		name               string
+		constructorSession string
+		withSessionID      string
+		wantKey            string
+		streaming          bool
+	}{
+		{name: "buffered request", constructorSession: testSessionID, wantKey: testSessionID},
+		{name: "streaming request", constructorSession: testSessionID, wantKey: testSessionID, streaming: true},
+		{name: "buffered request without session", wantKey: ""},
+		{name: "streaming request without session", wantKey: "", streaming: true},
+		{name: "WithSessionID replaces key", constructorSession: testSessionID, withSessionID: newSession, wantKey: newSession},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var body []byte
+			var sessionHeader string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sessionHeader = r.Header.Get("x-opencode-session")
+				body, _ = readRequestBody(t, r)
+				serveJSON(t, w, http.StatusOK, responseBody)
+			}))
+			t.Cleanup(srv.Close)
+
+			adapter := NewOpenAIChat(srv.URL, testToken, tc.constructorSession, testVersion, 0)
+			if tc.withSessionID != "" {
+				adapter = adapter.WithSessionID(tc.withSessionID)
+			}
+			req := Request{Model: "deepseek-v4.1-flash"}
+			if tc.streaming {
+				if _, err := adapter.CompleteStream(t.Context(), req, StreamHandler{}); err != nil {
+					t.Fatalf("CompleteStream() error = %v", err)
+				}
+			} else if _, err := adapter.Complete(t.Context(), req); err != nil {
+				t.Fatalf("Complete() error = %v", err)
+			}
+			if sessionHeader != tc.wantKey {
+				t.Errorf("x-opencode-session = %q, want %q", sessionHeader, tc.wantKey)
+			}
+			var raw map[string]json.RawMessage
+			if err := jsonv2.Unmarshal(body, &raw); err != nil {
+				t.Fatalf("decode request: %v", err)
+			}
+			if tc.wantKey == "" {
+				if value, present := raw["prompt_cache_key"]; present {
+					t.Errorf("prompt_cache_key = %s, want absent for an empty session ID", value)
+				}
+				return
+			}
+			var got string
+			if err := jsonv2.Unmarshal(raw["prompt_cache_key"], &got); err != nil {
+				t.Fatalf("decode prompt_cache_key: %v", err)
+			}
+			if got != tc.wantKey {
+				t.Errorf("prompt_cache_key = %q, want %q", got, tc.wantKey)
+			}
+		})
 	}
 }

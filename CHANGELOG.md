@@ -31,6 +31,16 @@ changes are called out under **Changed** and **Removed**.
   unchanged. The real-provider smoke against the hosted Anthropic route is
   pending; fake-provider tests cover mapping and continuation.
 
+- Both OpenAI adapters (`model.OpenAIChat` and `model.OpenAIResponses`) send
+  the adapter's session ID as top-level `prompt_cache_key` on buffered and
+  streaming requests, matching the `x-opencode-session` header; an empty
+  session ID omits the field. This keeps prompt-cache routing and gateway
+  channel affinity pinned to one session without adding a canonical model
+  field or changing the session schema
+  ([#110](https://github.com/eddiectc/aharness/issues/110)). `go.mod` is
+  unchanged; a live gateway smoke is pending and fake-provider tests cover the
+  request body.
+
 ## [v0.18.1] - 2026-12-30
 
 This is a patch release before `v1.0.0` that fixes a flaky `web_fetch`

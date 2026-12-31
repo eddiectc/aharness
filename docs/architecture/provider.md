@@ -85,18 +85,18 @@ error-body, and redaction behavior the log depends on.
 Each adapter takes the base URL, provider token, session ID, and host
 User-Agent. It sends `Authorization: Bearer <token>`,
 `Content-Type: application/json`, `x-opencode-session: <session-id>`, and the
-caller-supplied `User-Agent`; there is no default identity, and an empty value
-is rejected before the request is built. An empty token omits `Authorization`;
-the Anthropic adapter also sends `x-api-key: <token>` when a token is set
-(omitting it when empty) and `anthropic-version: 2023-06-01`, and puts the
-run's session ID in top-level `metadata.user_id`, which unorouter's default
-Claude channel-affinity rule keys on so one session pins to one upstream lane;
-a delegated child sends its own session ID in both places. The session header
-carries the run's UUIDv7 session ID. The base URL is a constructor argument;
-for Gemini it is the model resource URL before the method suffix. The caller
-resolves it from an explicit `ModelSpec.BaseURL`, then the catalog entry; the
-override supports tests and local endpoints. Production runs use the catalog
-URL.
+caller-supplied `User-Agent`; there is no default identity; an empty value is
+rejected before the request is built. An empty token omits `Authorization`.
+Anthropic also sends `x-api-key: <token>` when set,
+`anthropic-version: 2023-06-01`, and the run's session ID in top-level
+`metadata.user_id`, which unorouter's default Claude channel-affinity rule uses
+to pin a session to an upstream lane. Both OpenAI adapters send the run's
+UUIDv7 session ID in `x-opencode-session` and, when non-empty, as top-level
+`prompt_cache_key` on buffered and streaming requests; an empty session ID
+omits the key. A delegated child sends its own session ID in both. The base URL
+is a constructor argument; Gemini adds the method suffix to its model URL. The
+caller resolves it from `ModelSpec.BaseURL` or the catalog entry; overrides
+serve tests and local endpoints; production uses the catalog URL.
 
 All adapters send the full projected input on every call and keep no
 server-side conversation state. Responses sets `store: false`, never uses
