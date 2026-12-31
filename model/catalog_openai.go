@@ -5,12 +5,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
-	"math"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -95,18 +91,7 @@ func (o OpenAIModelsOptions) Validate() error {
 // still lack required metadata are returned as unavailable with a precise
 // reason.
 type OpenAIModelsSource struct {
-	url       string
-	stateDir  string
-	token     string
-	client    *http.Client
-	userAgent string
-	now       func() time.Time
-	ttl       time.Duration
-	timeout   time.Duration
-	maxBytes  int64
-	defaults  OpenAIModelDefaults
-	models    map[string]OpenAIModelDefaults
-	seed      map[string]CatalogModel
+	endpoint endpointCatalog
 }
 
 var _ CatalogSource = (*OpenAIModelsSource)(nil)
@@ -119,22 +104,6 @@ func NewOpenAIModelsSource(opts OpenAIModelsOptions) (*OpenAIModelsSource, error
 	normalizedURL, err := normalizeCatalogURL(opts.URL)
 	if err != nil {
 		return nil, err
-	}
-	now := opts.Now
-	if now == nil {
-		now = time.Now
-	}
-	ttl := opts.TTL
-	if ttl <= 0 {
-		ttl = CatalogTTL
-	}
-	timeout := opts.Timeout
-	if timeout <= 0 {
-		timeout = CatalogRequestTimeout
-	}
-	maxBytes := opts.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = MaxCatalogBytes
 	}
 	client := opts.Client
 	if client == nil {
@@ -157,279 +126,40 @@ func NewOpenAIModelsSource(opts OpenAIModelsOptions) (*OpenAIModelsSource, error
 	maps.Copy(models, opts.Models)
 	seed := make(map[string]CatalogModel, len(opts.Seed))
 	maps.Copy(seed, opts.Seed)
-	return &OpenAIModelsSource{
-		url:       normalizedURL,
-		stateDir:  opts.StateDir,
-		token:     opts.Token,
-		client:    client,
-		userAgent: opts.UserAgent,
-		now:       now,
-		ttl:       ttl,
-		timeout:   timeout,
-		maxBytes:  maxBytes,
-		defaults:  opts.Defaults,
-		models:    models,
-		seed:      seed,
-	}, nil
+	defaults := opts.Defaults
+	return &OpenAIModelsSource{endpoint: endpointCatalog{
+		url:            normalizedURL,
+		stateDir:       opts.StateDir,
+		token:          opts.Token,
+		client:         client,
+		userAgent:      opts.UserAgent,
+		now:            opts.Now,
+		ttl:            opts.TTL,
+		timeout:        opts.Timeout,
+		maxBytes:       opts.MaxBytes,
+		cacheNamespace: "openai-models",
+		cacheVersion:   openAICatalogCacheVersion,
+		parse: func(body []byte, provider, source string) (Catalog, error) {
+			return parseOpenAIModelsCatalog(body, provider, source, defaults, models, seed)
+		},
+	}.withDefaults()}, nil
 }
 
 // Load returns the provider catalog, using a fresh cache without a network
 // request and conditionally refreshing a stale one.
 func (s *OpenAIModelsSource) Load(ctx context.Context, provider string) (Catalog, error) {
-	if err := validateCatalogProvider(provider); err != nil {
-		return Catalog{}, err
-	}
-	cached, ok := s.readCache(provider)
-	if ok && s.now().Sub(cached.FetchedAt) < s.ttl {
-		return cached, nil
-	}
-	return s.refreshCached(ctx, provider, cached, ok)
+	return s.endpoint.load(ctx, provider)
 }
 
 // Revalidate bypasses the cache TTL while keeping the conditional request and
 // stale-cache fallback.
 func (s *OpenAIModelsSource) Revalidate(ctx context.Context, provider string) (Catalog, error) {
-	if err := validateCatalogProvider(provider); err != nil {
-		return Catalog{}, err
-	}
-	cached, ok := s.readCache(provider)
-	return s.refreshCached(ctx, provider, cached, ok)
+	return s.endpoint.revalidate(ctx, provider)
 }
 
 // Refresh performs an unconditional fetch and replaces the cache on success.
 func (s *OpenAIModelsSource) Refresh(ctx context.Context, provider string) (Catalog, error) {
-	if err := validateCatalogProvider(provider); err != nil {
-		return Catalog{}, err
-	}
-	fetched, err := s.fetch(ctx, provider, "")
-	if err != nil {
-		return Catalog{}, err
-	}
-	if fetched.notModified {
-		return Catalog{}, fmt.Errorf("%w: refresh catalog %s (cache %s): unexpected 304 not modified", ErrCatalogInvalid, s.url, s.cachePath(provider))
-	}
-	catalog, err := s.decodeCatalog(provider, fetched)
-	if err != nil {
-		return Catalog{}, err
-	}
-	if err := s.writeCache(catalog); err != nil {
-		catalog.Warnings = append(catalog.Warnings, fmt.Sprintf("catalog cache write failed: %v", err))
-	}
-	return catalog, nil
-}
-
-func (s *OpenAIModelsSource) refreshCached(ctx context.Context, provider string, cached Catalog, haveCache bool) (Catalog, error) {
-	ifNoneMatch := ""
-	if haveCache {
-		ifNoneMatch = cached.ETag
-	}
-	fetched, err := s.fetch(ctx, provider, ifNoneMatch)
-	if err != nil {
-		if haveCache {
-			return withStaleWarning(cached, err), nil
-		}
-		return Catalog{}, err
-	}
-	if fetched.notModified {
-		unexpected := fmt.Errorf("%w: fetch catalog %s (cache %s): unexpected 304 not modified", ErrCatalogInvalid, s.url, s.cachePath(provider))
-		if ifNoneMatch == "" {
-			if haveCache {
-				return withStaleWarning(cached, unexpected), nil
-			}
-			return Catalog{}, unexpected
-		}
-		updated := cached
-		updated.FetchedAt = s.now().UTC()
-		if fetched.etag != "" {
-			updated.ETag = fetched.etag
-		}
-		updated.Warnings = nil
-		if err := s.writeCache(updated); err != nil {
-			updated.Warnings = append(updated.Warnings, fmt.Sprintf("catalog cache write failed: %v", err))
-		}
-		return updated, nil
-	}
-	catalog, err := s.decodeCatalog(provider, fetched)
-	if err != nil {
-		if haveCache {
-			return withStaleWarning(cached, err), nil
-		}
-		return Catalog{}, err
-	}
-	if err := s.writeCache(catalog); err != nil {
-		catalog.Warnings = append(catalog.Warnings, fmt.Sprintf("catalog cache write failed: %v", err))
-	}
-	return catalog, nil
-}
-
-func (s *OpenAIModelsSource) fetch(ctx context.Context, provider, ifNoneMatch string) (catalogFetch, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, s.url, nil)
-	if err != nil {
-		return catalogFetch{}, fmt.Errorf("build catalog request %s (cache %s): %w", s.url, s.cachePath(provider), err)
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", s.userAgent)
-	if s.token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.token)
-	}
-	if ifNoneMatch != "" {
-		req.Header.Set("If-None-Match", ifNoneMatch)
-	}
-
-	resp, err := s.client.Do(req)
-	if err != nil {
-		return catalogFetch{}, fmt.Errorf("%w: fetch catalog %s (cache %s): %w", ErrCatalogUnavailable, s.url, s.cachePath(provider), err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	switch resp.StatusCode {
-	case http.StatusNotModified:
-		return catalogFetch{notModified: true, etag: resp.Header.Get("ETag")}, nil
-	case http.StatusOK:
-	default:
-		return catalogFetch{}, fmt.Errorf("%w: fetch catalog %s (cache %s): server returned status %d", ErrCatalogUnavailable, s.url, s.cachePath(provider), resp.StatusCode)
-	}
-
-	bodyLimit := s.maxBytes
-	if bodyLimit < math.MaxInt64 {
-		bodyLimit++
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, bodyLimit))
-	if err != nil {
-		return catalogFetch{}, fmt.Errorf("%w: read catalog %s (cache %s): %w", ErrCatalogUnavailable, s.url, s.cachePath(provider), err)
-	}
-	if int64(len(body)) > s.maxBytes {
-		return catalogFetch{}, fmt.Errorf("%w: read catalog %s (cache %s): body exceeds %d bytes", ErrCatalogInvalid, s.url, s.cachePath(provider), s.maxBytes)
-	}
-	return catalogFetch{body: body, etag: resp.Header.Get("ETag")}, nil
-}
-
-func (s *OpenAIModelsSource) decodeCatalog(provider string, fetched catalogFetch) (Catalog, error) {
-	catalog, err := parseOpenAIModelsCatalog(fetched.body, provider, s.url, s.defaults, s.models, s.seed)
-	if err != nil {
-		return Catalog{}, fmt.Errorf("%w: parse catalog %s (cache %s): %w", ErrCatalogInvalid, s.url, s.cachePath(provider), err)
-	}
-	catalog.ETag = fetched.etag
-	catalog.FetchedAt = s.now().UTC()
-	return catalog, nil
-}
-
-func (s *OpenAIModelsSource) cachePath(provider string) string {
-	return filepath.Join(s.stateDir, "cache", "openai-models", provider+".json")
-}
-
-type openAIModelsCacheFile struct {
-	CacheVersion int            `json:"cache_version"`
-	Source       string         `json:"source"`
-	Provider     string         `json:"provider"`
-	FetchedAt    string         `json:"fetched_at"`
-	ETag         string         `json:"etag"`
-	Models       []CatalogModel `json:"models"`
-}
-
-func (s *OpenAIModelsSource) readCache(provider string) (Catalog, bool) {
-	path := s.cachePath(provider)
-	file, err := os.Open(path)
-	if err != nil {
-		return Catalog{}, false
-	}
-	defer func() { _ = file.Close() }()
-
-	data, err := io.ReadAll(io.LimitReader(file, MaxCatalogBytes+1))
-	if err != nil || len(data) > MaxCatalogBytes {
-		return Catalog{}, false
-	}
-	var cached openAIModelsCacheFile
-	if err := jsonv2.Unmarshal(data, &cached); err != nil {
-		return Catalog{}, false
-	}
-	if cached.CacheVersion != openAICatalogCacheVersion || cached.Source != s.url || cached.Provider != provider {
-		return Catalog{}, false
-	}
-	if len(cached.Models) == 0 {
-		return Catalog{}, false
-	}
-	fetchedAt, err := time.Parse(time.RFC3339, cached.FetchedAt)
-	if err != nil {
-		return Catalog{}, false
-	}
-	models := make(map[string]CatalogModel, len(cached.Models))
-	for _, m := range cached.Models {
-		if !validCatalogModelID(m.ID) || m.Provider != provider {
-			return Catalog{}, false
-		}
-		if _, exists := models[m.ID]; exists {
-			return Catalog{}, false
-		}
-		if m.Unavailable == "" && !validUsableCachedModel(m) {
-			return Catalog{}, false
-		}
-		models[m.ID] = m
-	}
-	return Catalog{
-		Provider:  provider,
-		Source:    cached.Source,
-		FetchedAt: fetchedAt.UTC(),
-		ETag:      cached.ETag,
-		Models:    models,
-	}, true
-}
-
-func (s *OpenAIModelsSource) writeCache(catalog Catalog) error {
-	path := s.cachePath(catalog.Provider)
-	models := catalog.SortedModels()
-	data, err := jsonv2.Marshal(openAIModelsCacheFile{
-		CacheVersion: openAICatalogCacheVersion,
-		Source:       s.url,
-		Provider:     catalog.Provider,
-		FetchedAt:    catalog.FetchedAt.UTC().Format(time.RFC3339),
-		ETag:         catalog.ETag,
-		Models:       models,
-	})
-	if err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, catalogCacheDirMode); err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	if err := os.Chmod(dir, catalogCacheDirMode); err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	temp, err := os.CreateTemp(dir, ".catalog-*.tmp")
-	if err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	tempName := temp.Name()
-	removeTemp := true
-	defer func() {
-		if removeTemp {
-			_ = os.Remove(tempName)
-		}
-	}()
-	if _, err := temp.Write(data); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	if err := temp.Chmod(catalogCacheFileMode); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	if err := temp.Sync(); err != nil {
-		_ = temp.Close()
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	if err := temp.Close(); err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	if err := os.Rename(tempName, path); err != nil {
-		return fmt.Errorf("write catalog cache %s: %w", path, err)
-	}
-	removeTemp = false
-	return nil
+	return s.endpoint.refresh(ctx, provider)
 }
 
 type openAIModelsResponse struct {
@@ -675,17 +405,4 @@ func openAIModelUnavailableReason(m CatalogModel) string {
 	default:
 		return ""
 	}
-}
-
-func validateCatalogProvider(provider string) error {
-	if provider == "" {
-		return fmt.Errorf("invalid catalog provider %q: must match [a-z0-9-]+", provider)
-	}
-	for _, r := range provider {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
-			continue
-		}
-		return fmt.Errorf("invalid catalog provider %q: must match [a-z0-9-]+", provider)
-	}
-	return nil
 }

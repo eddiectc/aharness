@@ -56,6 +56,7 @@ and heading anchors in these pages are checked by `make docs-check`.
 |---|---|---|
 | §2 | [provider.md](architecture/provider.md) | Provider setup, wire dialects, the canonical model, streaming, and reasoning continuation. |
 | §3.1, §3.2, §3.3 | [packages.md](architecture/packages.md) | Package layout, the file map, core component contracts, and host observation. |
+| Catalog sources | [catalog.md](architecture/catalog.md) | LiteLLM model-info source and deployment metadata mapping. |
 | §3.2.1 | [facade.md](architecture/facade.md) | The public facade surface, its field-level contract, and the compatibility rules. |
 | §4 | [loop.md](architecture/loop.md) | The turn sequence, terminal states, and the versioned system prompt. |
 | §5 | [tools.md](architecture/tools.md) | Where a tool belongs, the shared tool rules, and every builtin contract. |

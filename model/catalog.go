@@ -50,7 +50,7 @@ var (
 	ErrModelNotFound = errors.New("model not found in catalog")
 )
 
-// CatalogModel is one normalized models.dev entry. Unavailable is non-empty
+// CatalogModel is one normalized catalog entry. Unavailable is non-empty
 // when the model exists in the catalog but cannot be used by this harness;
 // the reason is retained so an explicit selection can explain the failure.
 type CatalogModel struct {
@@ -65,8 +65,7 @@ type CatalogModel struct {
 	InputLimit    int     `json:"input_limit,omitempty"`
 	OutputLimit   int     `json:"output_limit,omitempty"`
 	ToolCall      bool    `json:"tool_call"`
-	// ImageInput reports whether the model accepts image input. It is decoded
-	// from models.dev's attachment flag and input modalities. It never affects
+	// ImageInput reports whether the model accepts image input. It never affects
 	// eligibility: a text-only model stays selectable, it simply cannot use the
 	// read_image tool.
 	ImageInput  bool   `json:"image_input"`
@@ -82,12 +81,12 @@ type CatalogModel struct {
 	// set of effort values the model advertises. Empty means no effort
 	// control.
 	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
-	// Cost is the optional models.dev price snapshot in integer micro-USD per
+	// Cost is the optional catalog price snapshot in integer micro-USD per
 	// one million tokens. Nil means the catalog did not publish usable prices.
 	Cost *CatalogCost `json:"cost,omitempty"`
 }
 
-// CatalogCost is a normalized models.dev price set. Rates are integer
+// CatalogCost is a normalized price set. Rates are integer
 // micro-USD per one million tokens ($0.15 -> 150000). CacheReadMicroUSD and
 // CacheWriteMicroUSD are nil when the catalog omitted that tier.
 type CatalogCost struct {
@@ -122,7 +121,7 @@ const (
 
 // Pricing returns the effective price snapshot for the model. source and
 // fetchedAt identify the catalog snapshot. The cache-read tier falls back to
-// the input rate when models.dev omitted it; the cache-write tier falls back
+// the input rate when the catalog omitted it; the cache-write tier falls back
 // to zero.
 func (m CatalogModel) Pricing(source string, fetchedAt time.Time) Pricing {
 	if m.Cost == nil {
@@ -252,25 +251,33 @@ func (m CatalogModel) Usable() bool { return m.Unavailable == "" }
 // dialect this harness cannot drive, and a missing or invalid base URL all
 // satisfy errors.Is(err, ErrModelUnavailable).
 func (m CatalogModel) Validate() error {
-	if m.Unavailable != "" {
-		return fmt.Errorf("%w: %s", ErrModelUnavailable, m.Unavailable)
+	reason := m.Unavailable
+	if reason == "" {
+		reason = m.validationReason()
 	}
-	if !supportedDialect(m.Dialect) {
-		return fmt.Errorf("%w: unsupported dialect %q", ErrModelUnavailable, m.Dialect)
-	}
-	if _, reason := discoveredBaseURL(m.BaseURL); reason != "" {
+	if reason != "" {
 		return fmt.Errorf("%w: %s", ErrModelUnavailable, reason)
 	}
-	if m.ContextWindow <= 0 {
-		return fmt.Errorf("%w: missing context limit", ErrModelUnavailable)
-	}
-	if m.InputLimit < 0 || m.InputLimit > m.ContextWindow {
-		return fmt.Errorf("%w: invalid input limit %d", ErrModelUnavailable, m.InputLimit)
-	}
-	if m.OutputLimit < 0 {
-		return fmt.Errorf("%w: invalid output limit %d", ErrModelUnavailable, m.OutputLimit)
-	}
 	return nil
+}
+
+func (m CatalogModel) validationReason() string {
+	if !supportedDialect(m.Dialect) {
+		return fmt.Sprintf("unsupported dialect %q", m.Dialect)
+	}
+	if _, reason := discoveredBaseURL(m.BaseURL); reason != "" {
+		return reason
+	}
+	switch {
+	case m.ContextWindow <= 0:
+		return "missing context limit"
+	case m.InputLimit < 0 || m.InputLimit > m.ContextWindow:
+		return fmt.Sprintf("invalid input limit %d", m.InputLimit)
+	case m.OutputLimit < 0:
+		return fmt.Sprintf("invalid output limit %d", m.OutputLimit)
+	default:
+		return ""
+	}
 }
 
 // Catalog is one normalized provider catalog. Models retains unavailable
