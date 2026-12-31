@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -81,6 +82,128 @@ func decodeAnthropicBlocks(t *testing.T, msg anthropicMessageWire) []anthropicBl
 		t.Fatalf("message content is not a block array: %s", msg.Content)
 	}
 	return blocks
+}
+
+func TestAnthropicInferenceRedirectsStayOnOrigin(t *testing.T) {
+	const origin = "https://provider.test"
+	denied := errors.New("caller denied redirect")
+	for _, tc := range []struct {
+		name, location string
+		check          func(*http.Request, []*http.Request) error
+		wantErr        error
+	}{
+		{name: "relative same origin", location: "/complete"},
+		{name: "same host with different case", location: "https://PROVIDER.test/complete"},
+		{name: "same port spelled out", location: "https://provider.test:443/complete"},
+		{name: "different scheme", location: "http://provider.test/complete", wantErr: errInferenceRedirectOrigin},
+		{name: "different host", location: "https://other.test/complete", wantErr: errInferenceRedirectOrigin},
+		{name: "different port", location: "https://provider.test:9443/complete", wantErr: errInferenceRedirectOrigin},
+		{name: "caller denies same origin", location: "/complete", wantErr: denied,
+			check: func(*http.Request, []*http.Request) error { return denied }},
+		{name: "caller changes redirect origin", location: "/complete", wantErr: errInferenceRedirectOrigin,
+			check: func(r *http.Request, _ []*http.Request) error {
+				r.URL.Host = "other.test:8443"
+				return nil
+			}},
+		{name: "caller overrides redirect authority", location: "/complete", wantErr: errInferenceRedirectOrigin,
+			check: func(r *http.Request, _ []*http.Request) error {
+				r.Host = "other.test:8443"
+				return nil
+			}},
+	} {
+		for _, supplied := range []bool{false, true} {
+			if !supplied && tc.check != nil {
+				continue
+			}
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/supplied=%t/stream=%t", tc.name, supplied, stream), func(t *testing.T) {
+					calls, checks := 0, 0
+					roundTrip := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						if r.Body != nil {
+							defer func() {
+								if err := r.Body.Close(); err != nil {
+									t.Errorf("close fake request body: %v", err)
+								}
+							}()
+						}
+						calls++
+						if calls == 1 {
+							return &http.Response{
+								StatusCode: http.StatusTemporaryRedirect,
+								Header:     http.Header{"Location": {tc.location}},
+								Body:       http.NoBody,
+							}, nil
+						}
+						if tc.wantErr == nil {
+							if r.URL.Path != "/complete" {
+								t.Errorf("redirect path = %q, want /complete", r.URL.Path)
+							}
+							if r.Header.Get("x-api-key") != testToken || r.Header.Get("Authorization") != "Bearer "+testToken {
+								t.Error("same-origin redirect did not preserve inference authentication")
+							}
+						}
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body:       io.NopCloser(strings.NewReader(`{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)),
+						}, nil
+					})
+					var adapter *Anthropic
+					if supplied {
+						client := &http.Client{Transport: roundTrip, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+							checks++
+							if tc.check != nil {
+								return tc.check(r, via)
+							}
+							return nil
+						}}
+						adapter = NewAnthropicWithClient(origin, testToken, "", testVersion, 0, client)
+					} else {
+						adapter = NewAnthropic(origin, testToken, "", testVersion, 0)
+						adapter.transport.client.Transport = roundTrip
+						adapter.transport.streamClient.Transport = roundTrip
+					}
+
+					req := Request{Model: "demo"}
+					var resp Response
+					var err error
+					if stream {
+						resp, err = adapter.CompleteStream(t.Context(), req, StreamHandler{})
+					} else {
+						resp, err = adapter.Complete(t.Context(), req)
+					}
+					if !errors.Is(err, tc.wantErr) {
+						t.Errorf("inference error = %v, want %v", err, tc.wantErr)
+					}
+					wantCalls := 1
+					if tc.wantErr == nil {
+						wantCalls = 2
+						if resp.Text != "ok" {
+							t.Errorf("inference text = %q, want ok", resp.Text)
+						}
+					}
+					if calls != wantCalls {
+						t.Errorf("requests dispatched = %d, want %d", calls, wantCalls)
+					}
+					if errors.Is(tc.wantErr, errInferenceRedirectOrigin) {
+						_, protocol := errors.AsType[*ProtocolError](err)
+						_, redirectURL := errors.AsType[*url.Error](err)
+						if !protocol || redirectURL {
+							t.Errorf("blocked redirect error type = %T, want a protocol error without redirect details", err)
+						}
+					}
+					if supplied {
+						wantChecks := 0
+						if tc.wantErr == nil || tc.check != nil {
+							wantChecks = 1
+						}
+						if checks != wantChecks {
+							t.Errorf("caller redirect checks = %d, want %d", checks, wantChecks)
+						}
+					}
+				})
+			}
+		}
+	}
 }
 
 func TestAnthropicComplete(t *testing.T) {

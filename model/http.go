@@ -59,6 +59,8 @@ type httpTransport struct {
 	token         string
 	sessionID     string
 	userAgent     string
+	// pinRedirectOrigin is set by adapters that require same-origin redirects.
+	pinRedirectOrigin bool
 	// headers carries dialect-specific request headers in addition to the
 	// shared auth, content-type, session, and user-agent headers.
 	headers map[string]string
@@ -146,6 +148,53 @@ func newHTTPTransportForTarget(target, token, sessionID, userAgent string, timeo
 		tr.timeout = client.Timeout
 	}
 	return tr
+}
+
+var errInferenceRedirectOrigin = errors.New("refusing inference redirect outside the configured origin")
+
+func inferenceOriginClient(client *http.Client, origin *url.URL) *http.Client {
+	copyClient := *client
+	check := client.CheckRedirect
+	// Capture the original values before caller code can modify the request chain.
+	scheme, authority := origin.Scheme, origin.Host
+	originAuthority := inferenceOriginAuthority(origin)
+	copyClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		sameOrigin := func() bool {
+			u := req.URL
+			return u != nil && u.Opaque == "" && u.User == nil && u.Scheme == scheme &&
+				inferenceOriginAuthority(u) == originAuthority &&
+				(req.Host == "" || req.Host == u.Host || req.Host == authority)
+		}
+		if !sameOrigin() {
+			return errInferenceRedirectOrigin
+		}
+		if check != nil {
+			if err := check(req, via); err != nil {
+				return err
+			}
+			if !sameOrigin() {
+				return errInferenceRedirectOrigin
+			}
+		} else if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &copyClient
+}
+
+func inferenceOriginAuthority(u *url.URL) string {
+	authority := u.Host
+	if port := u.Port(); (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		authority = strings.TrimSuffix(authority, ":"+port)
+	}
+	// Fold ASCII hostnames, not Unicode aliases or IPv6 zone identifiers.
+	for i := range len(authority) {
+		if authority[i] >= utf8.RuneSelf || authority[i] == '%' {
+			return authority
+		}
+	}
+	return strings.ToLower(authority)
 }
 
 // post marshals payload, performs one POST, and returns the capped response
@@ -251,9 +300,16 @@ func (t *httpTransport) do(ctx context.Context, target string, payload any, stre
 	if stream {
 		client = t.streamClient
 	}
+	if t.pinRedirectOrigin {
+		client = inferenceOriginClient(client, req.URL)
+	}
 	started := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, errInferenceRedirectOrigin) {
+			// Do not expose the redirect's untrusted Location through url.Error.
+			return nil, started, &ProtocolError{Err: errInferenceRedirectOrigin}
+		}
 		// A deadline with a live caller context fired inside the client:
 		// the total timeout on the buffered path, or the response-header
 		// timeout on the streaming path. Name the bound that fired; the

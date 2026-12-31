@@ -68,7 +68,7 @@ type TransportError struct {
 func (e *TransportError) Error() string { return "provider transport: " + e.Err.Error() }
 func (e *TransportError) Unwrap() error { return e.Err }
 
-// ProtocolError wraps malformed or schema-invalid provider JSON.
+// ProtocolError wraps a provider request or response that violates the adapter's protocol.
 type ProtocolError struct {
 	Err error
 }

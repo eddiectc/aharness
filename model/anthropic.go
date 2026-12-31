@@ -33,19 +33,20 @@ type Anthropic struct {
 }
 
 // NewAnthropic constructs an Anthropic Messages adapter. An empty baseURL
-// uses DefaultBaseURL. An empty token omits Authorization and x-api-key;
+// uses DefaultBaseURL. An empty token omits Authorization and x-api-key.
+// With a token, redirects must keep the original scheme, host, and port.
 // userAgent is sent verbatim and is required. A non-positive timeout selects
-// DefaultHTTPTimeout as the buffered-request total and the streaming
-// response-header bound; streaming bodies are bounded by the stream idle
-// timeout instead of a total.
+// DefaultHTTPTimeout for buffered requests and streaming response headers;
+// streaming bodies use the stream idle timeout instead of a total.
 func NewAnthropic(baseURL, token, sessionID, userAgent string, timeout time.Duration) *Anthropic {
 	return newAnthropic(baseURL, token, sessionID, userAgent, timeout, nil)
 }
 
-// NewAnthropicWithClient constructs an Anthropic Messages adapter that uses
-// the caller's HTTP client exactly as supplied for buffered and streaming
-// requests; the timeout argument is then ignored. A nil client selects the
-// default bounded clients.
+// NewAnthropicWithClient constructs an Anthropic Messages adapter with the
+// caller's client on both paths; the timeout argument is then ignored. A nil
+// client selects the default bounded clients. With a token, the adapter adds
+// its redirect guard without modifying the supplied client. The caller's
+// redirect policy can further restrict which redirects are followed.
 func NewAnthropicWithClient(baseURL, token, sessionID, userAgent string, timeout time.Duration, client *http.Client) *Anthropic {
 	return newAnthropic(baseURL, token, sessionID, userAgent, timeout, client)
 }
@@ -55,6 +56,7 @@ func newAnthropic(baseURL, token, sessionID, userAgent string, timeout time.Dura
 	transport.headers = map[string]string{"anthropic-version": anthropicVersion}
 	if token != "" {
 		transport.headers["x-api-key"] = token
+		transport.pinRedirectOrigin = true
 	}
 	return &Anthropic{
 		transport:    transport,
