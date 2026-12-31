@@ -118,9 +118,9 @@ surface, field-level rules, and compatibility rules are in
   session lock, so a running session stays readable. See
   [architecture §3.3](docs/architecture/packages.md#33-host-observation-contracts).
 - **Models and identity.** `OpenAIModel` builds a Chat Completions, Responses,
-  or Gemini generateContent adapter for an explicit endpoint, including a
-  Gemini model resource base URL and explicit overrides; `DiscoverModel` and
-  `ListModels` resolve models and limits from the
+  Gemini generateContent, or Anthropic Messages adapter for an explicit
+  endpoint, including a Gemini model resource base URL and explicit overrides;
+  `DiscoverModel` and `ListModels` resolve models and limits from the
   [models.dev](https://models.dev) catalog, and
   `CustomModel` wraps any `Model`; implement the optional `StreamingModel` to
   emit deltas. `Config.UserAgent`, `OpenAIModelOptions.UserAgent`, and
@@ -133,7 +133,8 @@ surface, field-level rules, and compatibility rules are in
   agent's cumulative turn and token usage; `RunTimeout` and `ModelTimeout`
   bound one run and one model attempt, and a zero value is unlimited.
   `Config.Limits` caps one model call, and an unset output budget omits
-  `max_tokens`/`max_output_tokens` so the model's advertised ceiling is never
+  `max_tokens`/`max_output_tokens` (except Anthropic Messages, which sends its
+  required 8192-token default) so the model's advertised ceiling is never
   sent. Prompt composition has three tiers: `Identity` plus the default body, a
   body built from `agent.LoopRules`, your own policy lines, and
   `agent.AgentCatalogText`, or `Config.SystemPrompt` wholesale;

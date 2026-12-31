@@ -59,15 +59,15 @@ only for tests.
 
 ### `model`
 
-- Canonical mapping and normalization for Chat Completions, Responses, and
-  Gemini: messages, tool calls, finish reasons, usage subsets, reasoning text,
-  and typed errors.
+- Canonical mapping and normalization for Chat Completions, Responses, Gemini,
+  and Anthropic Messages: messages, tool calls, finish reasons, usage subsets,
+  reasoning text, and typed errors.
 - Buffered and SSE paths share one payload function; test both with fake HTTP
   servers. Cover malformed JSON, duplicate names, invalid UTF-8, oversized
   bodies/events, missing usage, truncated streams, and provider errors.
 - Continuation: Chat reasoning replay, Responses raw reasoning items, Gemini
-  native `thought`/signature parts, bounded caches, and adapter isolation per
-  session.
+  native `thought`/signature parts, Anthropic signed `thinking` blocks, bounded
+  caches, and adapter isolation per session.
 - Catalog: models.dev decode/normalize, eligibility, dialect mapping, cache
   versioning, TTL/conditional GET, stale fallback, refresh, URL policy, and
   warnings.
@@ -121,8 +121,9 @@ providers. No test contacts models.dev or a real provider.
 
 - New/resume/fork round trips: session log contents, prompt/tool inheritance,
   contract override, work-directory cleanup, and resume after an unpaired call.
-- Fake Chat, Responses, and Gemini servers with streaming and buffered
-  responses, tool calls, retries, provider errors, and usage accounting.
+- Fake Chat, Responses, Gemini, and Anthropic servers with streaming and
+  buffered responses, tool calls, retries, provider errors, and usage
+  accounting.
 - Custom tools and authorization: denial results, session/agent identity,
   `ToolRequest.Path`, and resume schema matching.
 - Delegation: parent and child logs, grants, concurrent read-only fan-out,
@@ -145,8 +146,8 @@ providers. No test contacts models.dev or a real provider.
 Fuzz targets cover the trust boundaries. Run each target for a bounded time in
 CI or before a risky change; add seeds for every regression.
 
-- `model`: SSE decoder, Chat stream, Responses stream, Gemini stream, catalog
-  decoder.
+- `model`: SSE decoder, Chat stream, Responses stream, Gemini stream, Anthropic
+  stream, catalog decoder.
 - `session`: v2 JSONL reader and torn-line repair.
 - `agent`: history reconstruction and agent-definition parsing.
 - `tools`: HTML extraction, URL/address policy, the `generate_image` and

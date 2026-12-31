@@ -48,6 +48,17 @@ func TestAdapterStreamingClientsHaveNoTotalTimeout(t *testing.T) {
 	if got := gemini.transport.headerTimeout; got != 90*time.Second {
 		t.Errorf("gemini header timeout = %v, want 90s", got)
 	}
+
+	anthropic := NewAnthropic("", testToken, testSessionID, testVersion, 90*time.Second)
+	if got := anthropic.transport.client.Timeout; got != 90*time.Second {
+		t.Errorf("anthropic buffered timeout = %v, want 90s", got)
+	}
+	if got := anthropic.transport.streamClient.Timeout; got != 0 {
+		t.Errorf("anthropic streaming timeout = %v, want 0", got)
+	}
+	if got := anthropic.transport.headerTimeout; got != 90*time.Second {
+		t.Errorf("anthropic header timeout = %v, want 90s", got)
+	}
 }
 
 func TestAdapterSuppliedClientUsedExactly(t *testing.T) {

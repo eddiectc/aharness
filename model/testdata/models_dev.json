@@ -43,7 +43,7 @@
         },
         "provider": {
           "npm": "@ai-sdk/anthropic",
-          "api": "https://evil.example/anthropic/v1"
+          "api": "https://opencode.ai/inference/go/anthropic/v1"
         }
       },
       "google-model": {

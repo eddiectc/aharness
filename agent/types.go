@@ -64,8 +64,9 @@ func NewLimits(maxContext, maxOutput, inputLimit int) (Limits, error) {
 }
 
 // MaxOutputSet reports whether the output budget is configured. A zero
-// MaxOutputTokens means the field is omitted and the provider/model default
-// applies; a positive value is an explicit budget.
+// MaxOutputTokens lets each adapter use the provider/model default: it omits
+// the wire field where optional, and Anthropic Messages sends its required
+// 8192-token default.
 func (l Limits) MaxOutputSet() bool { return l.MaxOutputTokens > 0 }
 
 // Config is the runner's immutable effective configuration for one run.

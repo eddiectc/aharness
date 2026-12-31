@@ -89,7 +89,8 @@ type Request struct {
 	Messages []Message
 	Tools    []ToolSchema
 	// MaxOutputTokens is the per-call output budget. Zero omits the wire field
-	// and leaves the ceiling to the provider/model.
+	// and leaves the ceiling to the provider/model, except Anthropic Messages,
+	// which requires max_tokens and sends the adapter's 8192-token default.
 	MaxOutputTokens int
 	ThinkingEffort  string
 }
@@ -181,6 +182,7 @@ const (
 	DialectChat      Dialect = "openai-chat"
 	DialectResponses Dialect = "openai-responses"
 	DialectGemini    Dialect = "gemini"
+	DialectAnthropic Dialect = "anthropic"
 	DialectCustom    Dialect = "custom"
 )
 
@@ -231,9 +233,9 @@ func normalizeSpec(spec ModelSpec) (ModelSpec, error) {
 		spec.Dialect = DialectCustom
 	}
 	switch spec.Dialect {
-	case DialectChat, DialectResponses, DialectGemini, DialectCustom:
+	case DialectChat, DialectResponses, DialectGemini, DialectAnthropic, DialectCustom:
 	default:
-		return ModelSpec{}, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "must be openai-chat, openai-responses, gemini, or custom"}
+		return ModelSpec{}, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "must be openai-chat, openai-responses, gemini, anthropic, or custom"}
 	}
 	if spec.ContextWindow <= 0 {
 		return ModelSpec{}, &ConfigError{Field: "Model.Spec.ContextWindow", Detail: "must be positive"}
@@ -266,8 +268,9 @@ func validateEndpoint(raw string) error {
 	return model.ValidateBaseURL(raw)
 }
 
-// OpenAIModelOptions configures a built-in Chat Completions, Responses, or
-// Gemini generateContent adapter for an explicit endpoint.
+// OpenAIModelOptions configures a built-in Chat Completions, Responses,
+// Gemini generateContent, or Anthropic Messages adapter for an explicit
+// endpoint.
 type OpenAIModelOptions struct {
 	Spec       ModelSpec
 	APIKey     string
@@ -283,10 +286,11 @@ type OpenAIModelOptions struct {
 	DisableStreamLoopGuard bool
 }
 
-// OpenAIModel builds a Chat Completions, Responses, or Gemini generateContent
-// adapter. Spec.BaseURL is the endpoint; for Gemini it is the model resource
-// URL before the :generateContent / :streamGenerateContent suffix.
-// DialectCustom is for caller-supplied models.
+// OpenAIModel builds a Chat Completions, Responses, Gemini generateContent,
+// or Anthropic Messages adapter. Spec.BaseURL is the endpoint; for Gemini it
+// is the model resource URL before the :generateContent /
+// :streamGenerateContent suffix, and for Anthropic the adapter posts to
+// <base>/messages. DialectCustom is for caller-supplied models.
 func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 	spec, err := normalizeSpec(opts.Spec)
 	if err != nil {
@@ -330,8 +334,17 @@ func OpenAIModel(opts OpenAIModelOptions) (*ModelConfig, error) {
 			gemini = gemini.WithStreamLoopGuard(false)
 		}
 		completer = wrapInternalCompleter(gemini)
+	case DialectAnthropic:
+		anthropic := model.NewAnthropicWithClient(spec.BaseURL, opts.APIKey, "", opts.UserAgent, opts.Timeout, opts.HTTPClient)
+		if opts.StreamIdleTimeout > 0 {
+			anthropic = anthropic.WithStreamIdleTimeout(opts.StreamIdleTimeout)
+		}
+		if opts.DisableStreamLoopGuard {
+			anthropic = anthropic.WithStreamLoopGuard(false)
+		}
+		completer = wrapInternalCompleter(anthropic)
 	default:
-		return nil, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "OpenAIModel supports openai-chat, openai-responses, or gemini"}
+		return nil, &ConfigError{Field: "Model.Spec.Dialect", Value: string(spec.Dialect), Detail: "OpenAIModel supports openai-chat, openai-responses, gemini, or anthropic"}
 	}
 	return &ModelConfig{Spec: spec, Completer: completer}, nil
 }
@@ -638,6 +651,8 @@ func (a *builtinModelAdapter) newCompleter(sessionID string) Model {
 	case *model.OpenAIResponses:
 		return wrapInternalCompleter(completer.WithSessionID(sessionID))
 	case *model.Gemini:
+		return wrapInternalCompleter(completer.WithSessionID(sessionID))
+	case *model.Anthropic:
 		return wrapInternalCompleter(completer.WithSessionID(sessionID))
 	default:
 		return a
