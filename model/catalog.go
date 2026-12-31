@@ -255,7 +255,7 @@ func (m CatalogModel) Validate() error {
 	if m.Unavailable != "" {
 		return fmt.Errorf("%w: %s", ErrModelUnavailable, m.Unavailable)
 	}
-	if m.Dialect != DialectChat && m.Dialect != DialectResponses && m.Dialect != DialectGemini {
+	if !supportedDialect(m.Dialect) {
 		return fmt.Errorf("%w: unsupported dialect %q", ErrModelUnavailable, m.Dialect)
 	}
 	if _, reason := discoveredBaseURL(m.BaseURL); reason != "" {

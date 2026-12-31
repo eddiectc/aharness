@@ -22,10 +22,10 @@ callers should use. The shipped surface, by area:
   by `Agent.Run`. Breaking the iterator cancels and drains the run.
 - Models: public canonical `Request`/`Response` DTOs, `Model`,
   `StreamingModel`, `ModelSpec`, `ModelConfig`, `CustomModel`, `OpenAIModel`
-  (Chat Completions, Responses, or Gemini), `DiscoverModel`, `ListModels`, and
-  `CatalogListing`. The built-in adapters are wrappers over `model`; a caller
-  implementation is wrapped for the loop. API keys are held in memory and never
-  recorded.
+  (Chat Completions, Responses, Gemini, or Anthropic), `DiscoverModel`,
+  `ListModels`, and `CatalogListing`. The built-in adapters are wrappers over
+  `model`; a caller implementation is wrapped for the loop. API keys are held
+  in memory and never recorded.
 - Tools: `Tool`, `ToolResult`, `ToolName`, `ToolsConfig`, `WebSearchConfig`,
   `WebFetchConfig`, `ImageGenerationConfig`, `ModelGenerationConfig`,
   `ToolRequest`, and `Deny`. The
@@ -89,7 +89,7 @@ comment on a field narrows these rules but never widens them.
 | Discovery | `OpenAIModelOptions`: `Spec`, `APIKey`, `UserAgent`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `DiscoverModelOptions`: `Catalog`, `Provider`, `Model`, `APIKey`, `BaseURL`, `HTTPClient`, `Timeout`, `StreamIdleTimeout`, `DisableStreamLoopGuard`; `CatalogConfig`: `URL`, `StateDir`, `HTTPClient`, `TTL`, `Timeout`, `UserAgent`, `Validate`; `CatalogModel`: `ID`, `Name`, `Provider`, `Dialect`, `BaseURL`, `ContextWindow`, `InputLimit`, `MaxOutputTokens`, `ToolCall`, `Reasoning`, `ThinkingEfforts`, `ImageInput`, `Deprecated`, `Status`, `Unavailable`, `Pricing`, `Validate`; `Catalog`: `Lookup`, `Price`, `Usable`, `SortedModels`; `CatalogListing`: `Provider`, `FetchedAt`, `Models`, `Warnings`; helpers `ValidateCatalogURL`, `ValidateBaseURL`, `CatalogOptions.Validate` |
 | Tools | `Tool`: `Name`, `Description`, `InputSchema`, `Run`, `ConcurrencySafe`; `ToolResult`: `OK`, `Code`, `Output`, `Error`, `ExitCode`, `TimedOut`, `Truncated`, `Details`, `Image`; `ToolSchema`: `Name`, `Description`, `Parameters`; `ToolsConfig`: `Disable`, `RootGrant`, `Extra`, `WebSearch`, `WebFetch`, `ImageGeneration`, `ModelGeneration`, `Delegation`; `ToolRequest`: `Tool`, `Call`, `Intent`, `Turn`, `Session`, `Agent`, `Path`; `Deny`: `Reason`; `WebSearchConfig`: `BaseURL`, `Timeout`; `WebFetchConfig`: `Provider`, `Endpoint`, `Key`, `Timeout`, `UserAgent`, `AllowedOrigins`; `ImageGenerationConfig`: `Endpoint`, `Key`, `Model`, `Timeout`; `ModelGenerationConfig`: `Endpoint`, `Key`, `Model`, `Timeout`; helpers `TextResult`, `ErrorResult`, `Name*`, `NamesFor`, `ParseDelegateArgs`, `ParseTodoDetails`, `IntentLine` |
 | Delegation | `AgentDefinition`: `Name`, `Description`, `Prompt`, `Tools`, `Model`, `ThinkingEffort`, `MaxTurns`; `DelegationConfig`: `Agents`, `MaxSubagents`, `MaxConcurrentChildren`, `MaxTaskBytes`, `ResolveModel`, `ObserveChild`; `ChildTarget`: `CallID`, `Index`, `Agent`, `Session`, `Intent`, `Model`, `Effort`, `Tools` |
-| Enumerations | `Role`: `RoleSystem`, `RoleUser`, `RoleAssistant`, `RoleTool`; `FinishReason`: `FinishStop`, `FinishLength`, `FinishToolCalls`, `FinishContentFilter`, `FinishOther`; `StopReason`: `StopCompleted`, `StopMaxTurns`, `StopTokenLimit`, `StopTimeLimit`, `StopProviderError`, `StopProtocolError`, `StopStuck`, `StopInterrupted`, `StopInternalError`; `Dialect`: `DialectChat`, `DialectResponses`, `DialectGemini`, `DialectCustom`; `ToolName`: the ten built-in names plus `ToolDelegate`; `NoticeKind`: `NoticeRetry`, `NoticeCompaction`, `NoticeLimit`, `NoticeInterrupt`, `NoticeRepair`, `NoticeWarning`, `NoticeError`, `Failure`; `Subagent*` status constants; `WebFetchProvider`: `WebFetchBuiltin`, `WebFetchCrawl4AI`; `EventKind*`; `TranscriptKind`: `TranscriptRun`, `TranscriptUser`, `TranscriptAssistant`, `TranscriptTool`, `TranscriptNotice` |
+| Enumerations | `Role`: `RoleSystem`, `RoleUser`, `RoleAssistant`, `RoleTool`; `FinishReason`: `FinishStop`, `FinishLength`, `FinishToolCalls`, `FinishContentFilter`, `FinishOther`; `StopReason`: `StopCompleted`, `StopMaxTurns`, `StopTokenLimit`, `StopTimeLimit`, `StopProviderError`, `StopProtocolError`, `StopStuck`, `StopInterrupted`, `StopInternalError`; `Dialect`: `DialectChat`, `DialectResponses`, `DialectGemini`, `DialectAnthropic`, `DialectCustom`; `ToolName`: the ten built-in names plus `ToolDelegate`; `NoticeKind`: `NoticeRetry`, `NoticeCompaction`, `NoticeLimit`, `NoticeInterrupt`, `NoticeRepair`, `NoticeWarning`, `NoticeError`, `Failure`; `Subagent*` status constants; `WebFetchProvider`: `WebFetchBuiltin`, `WebFetchCrawl4AI`; `EventKind*`; `TranscriptKind`: `TranscriptRun`, `TranscriptUser`, `TranscriptAssistant`, `TranscriptTool`, `TranscriptNotice` |
 | Errors and versions | Sentinels `ErrClosed`, `ErrBusy`, `ErrEmptyTask`, `ErrIteratorConsumed`, `ErrSessionNotFound`, `ErrSessionLocked`, `ErrInvalidSessionID`, `ErrModelRequired`, `ErrToolConflict`, `ErrToolMismatch`, `ErrSteeringFull`, `ErrNoSuchChild`, `ErrAuth`, `ErrStreamLoop`, `ErrStreamIdleTimeout`, `ErrModelUnavailable`; `ConfigError`: `Field`, `Value`, `Detail`; `ProviderError`: `StatusCode`, `Retryable`, `Err`; `SchemaVersion`, `Version()` |
 
 Behavioral rules that the field lists do not show:
@@ -126,7 +126,8 @@ Behavioral rules that the field lists do not show:
   limit, and compaction target derive from `Model.Spec`; the output budget is a
   host choice, so a model's advertised output ceiling is never sent and a zero
   `MaxOutputTokens` omits `max_tokens`/`max_output_tokens` from the request
-  entirely. A negative `MaxOutputTokens` is a `ConfigError`. On `Resume`/`Fork`
+  entirely, except Anthropic Messages, which sends its required default 8192.
+  A negative `MaxOutputTokens` is a `ConfigError`. On `Resume`/`Fork`
   a non-zero `Limits` is an explicit override that replaces the recorded
   per-call limits, so `MaxOutputTokens` 0 clears an inherited budget, while
   all-zero `Limits` with an empty `Model.Spec.ID` inherit the recorded limits;
@@ -288,6 +289,6 @@ The agent MAY define unexported consumer interfaces (`completer`, `toolset`,
 `eventStore`) so loop tests use fakes. Keep each interface to one or two
 methods; split append/sync from read/close rather than defining one wide
 `eventStore`. Production wires the selected dialect adapter
-(`*model.OpenAIChat`, `*model.OpenAIResponses`, or `*model.Gemini`),
-`*tools.Registry`, and `*session.Store`. Keep consumer interfaces unexported;
-do not export them solely for tests.
+(`*model.OpenAIChat`, `*model.OpenAIResponses`, `*model.Gemini`, or
+`*model.Anthropic`), `*tools.Registry`, and `*session.Store`. Keep consumer
+interfaces unexported; do not export them solely for tests.

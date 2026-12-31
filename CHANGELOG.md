@@ -8,6 +8,29 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- Native Anthropic Messages adapter (`model.Anthropic`, `model.NewAnthropic`,
+  facade `OpenAIModel` with `DialectAnthropic`) speaking
+  `POST <base>/messages` with top-level `system`, block messages, `input_schema`
+  tools with `tool_choice: auto`, required `max_tokens` (default 8192 when no
+  budget is set), `output_config.effort` with adaptive thinking, streaming
+  SSE events, cache-aware usage (`cache_read_input_tokens`,
+  `cache_creation_input_tokens`, and `output_tokens_details.thinking_tokens`),
+  typed provider errors, and signed `thinking`/`redacted_thinking` block
+  continuation. It keeps the existing `Authorization`, `User-Agent`, and
+  `x-opencode-session` behavior, adds `x-api-key` and
+  `anthropic-version: 2023-06-01`, and sends the run's session ID in top-level
+  `metadata.user_id` for gateway channel affinity
+  ([#109](https://github.com/eddiectc/aharness/issues/109)). Catalog discovery
+  maps `@ai-sdk/anthropic` / `messages` entries to the native `anthropic`
+  dialect and uses the model-level Anthropic base URL (provider-level only when
+  the provider's own SDK is `@ai-sdk/anthropic`); the catalog cache version
+  advances to 5 so older fresh caches refetch. No session schema, prompt, tool
+  grant, projection, or concurrency contract changed, and `go.mod` is
+  unchanged. The real-provider smoke against the hosted Anthropic route is
+  pending; fake-provider tests cover mapping and continuation.
+
 ## [v0.18.1] - 2026-12-30
 
 This is a patch release before `v1.0.0` that fixes a flaky `web_fetch`

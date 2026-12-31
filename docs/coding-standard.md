@@ -111,8 +111,8 @@ apply to every package.
   a real test or substitution need exists. Do not export a test double from a
   production package.
 - The concrete contracts (`model.OpenAIChat`, `model.OpenAIResponses`,
-  `model.Gemini`, `tools.Registry`, `session.Store`, `agent.Project`) are
-  defined in
+  `model.Gemini`, `model.Anthropic`, `tools.Registry`, `session.Store`,
+  `agent.Project`) are defined in
   [`architecture.md` §3.2](architecture/packages.md#32-core-contracts).
 - Avoid package-level mutable state. Wire dependencies in `main`; pass a
   logger, config, and store explicitly.

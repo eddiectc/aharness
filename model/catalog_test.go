@@ -217,6 +217,12 @@ func TestCatalogModelValidate(t *testing.T) {
 	if err := gemini.Validate(); err != nil {
 		t.Fatalf("valid gemini model: %v", err)
 	}
+	anthropic := valid
+	anthropic.Dialect = DialectAnthropic
+	anthropic.BaseURL = "https://opencode.ai/inference/go/anthropic/v1"
+	if err := anthropic.Validate(); err != nil {
+		t.Fatalf("valid anthropic model: %v", err)
+	}
 	cases := []struct {
 		name  string
 		model CatalogModel
@@ -310,7 +316,7 @@ func TestCatalogFixtureNormalization(t *testing.T) {
 			want: CatalogModel{
 				ID: "anthropic-model", Name: "Anthropic Model", Provider: testProvider,
 				NativeSDK: "@ai-sdk/anthropic", NativeDialect: "messages",
-				Dialect: DialectChat, BaseURL: testBaseURL, Translated: true,
+				Dialect: DialectAnthropic, BaseURL: "https://opencode.ai/inference/go/anthropic/v1",
 				ContextWindow: 200000, OutputLimit: 64000, ToolCall: true,
 			},
 		},
@@ -518,7 +524,7 @@ func TestCatalogSDKMapping(t *testing.T) {
 	}{
 		{sdk: "@ai-sdk/openai-compatible", dialect: DialectChat, native: "chat-completions", supported: true},
 		{sdk: "@ai-sdk/openai", dialect: DialectResponses, native: "responses", supported: true},
-		{sdk: "@ai-sdk/anthropic", dialect: DialectChat, native: "messages", translated: true, supported: true},
+		{sdk: "@ai-sdk/anthropic", dialect: DialectAnthropic, native: "messages", supported: true},
 		{sdk: "@ai-sdk/google", dialect: DialectGemini, native: "generate-content", supported: true},
 		{sdk: "@ai-sdk/cohere"},
 		{sdk: "@ai-sdk/mistral"},
@@ -595,6 +601,61 @@ func TestCatalogGeminiRoute(t *testing.T) {
 		}
 		got := catalog.Models["gemini-4-argon"]
 		if want := "https://api.unorouter.com/openai/v1/models/gemini-4-argon"; got.BaseURL != want {
+			t.Errorf("BaseURL = %q, want %q", got.BaseURL, want)
+		}
+		if !got.Usable() {
+			t.Errorf("model unavailable: %q", got.Unavailable)
+		}
+	})
+}
+
+func TestCatalogAnthropicRoute(t *testing.T) {
+	body := func(api string) []byte {
+		return []byte(`{"opencode-go":{"npm":"@ai-sdk/openai-compatible","api":"https://opencode.ai/inference/go/openai/v1","models":{"claude-haiku-5-5":{"name":"Claude Haiku 5.5","tool_call":true,"limit":{"context":200000,"output":64000},"modalities":{"output":["text"]},"provider":{"npm":"@ai-sdk/anthropic"` + api + `}}}}}`)
+	}
+	t.Run("model-level Anthropic base", func(t *testing.T) {
+		catalog, err := parseCatalog(body(`,"api":"https://opencode.ai/inference/go/anthropic/v1"`), testProvider, DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["claude-haiku-5-5"]
+		if got.Dialect != DialectAnthropic || got.NativeDialect != "messages" || got.NativeSDK != "@ai-sdk/anthropic" {
+			t.Errorf("dialect fields = %q/%q/%q", got.Dialect, got.NativeDialect, got.NativeSDK)
+		}
+		if got.Translated {
+			t.Error("Translated = true, want native Anthropic")
+		}
+		if want := "https://opencode.ai/inference/go/anthropic/v1"; got.BaseURL != want {
+			t.Errorf("BaseURL = %q, want %q", got.BaseURL, want)
+		}
+		if !got.Usable() {
+			t.Errorf("model unavailable: %q", got.Unavailable)
+		}
+	})
+	t.Run("missing model api on translated provider", func(t *testing.T) {
+		catalog, err := parseCatalog(body(""), testProvider, DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["claude-haiku-5-5"]
+		if got.Unavailable != "missing base URL" {
+			t.Errorf("unavailable = %q, want missing base URL", got.Unavailable)
+		}
+		if got.BaseURL != "" {
+			t.Errorf("BaseURL = %q, want empty", got.BaseURL)
+		}
+	})
+	t.Run("provider-level Anthropic base", func(t *testing.T) {
+		const providerBody = `{"anthropic":{"npm":"@ai-sdk/anthropic","api":"https://api.anthropic.com/v1","models":{"claude-haiku-5-5":{"name":"Claude Haiku 5.5","tool_call":true,"limit":{"context":200000},"modalities":{"output":["text"]}}}}}`
+		catalog, err := parseCatalog([]byte(providerBody), "anthropic", DefaultCatalogURL)
+		if err != nil {
+			t.Fatalf("parseCatalog: %v", err)
+		}
+		got := catalog.Models["claude-haiku-5-5"]
+		if got.Dialect != DialectAnthropic || got.NativeSDK != "@ai-sdk/anthropic" || got.NativeDialect != "messages" {
+			t.Errorf("dialect fields = %q/%q/%q", got.Dialect, got.NativeSDK, got.NativeDialect)
+		}
+		if want := "https://api.anthropic.com/v1"; got.BaseURL != want {
 			t.Errorf("BaseURL = %q, want %q", got.BaseURL, want)
 		}
 		if !got.Usable() {
@@ -1110,6 +1171,54 @@ func TestCatalogSourceRefetchesOldGeminiCache(t *testing.T) {
 	}
 	if want := "https://opencode.ai/inference/go/google/v1beta/models/google-model"; google.BaseURL != want {
 		t.Errorf("google base URL = %q, want %q", google.BaseURL, want)
+	}
+	if got := fake.recorded().count; got != 1 {
+		t.Errorf("HTTP requests = %d, want 1 to refresh the old cache", got)
+	}
+}
+
+// TestCatalogSourceRefetchesOldAnthropicCache reproduces an install whose
+// fresh v4 cache still records @ai-sdk/anthropic as the Chat translation: the
+// new cache version must ignore it and resolve the native Anthropic base.
+func TestCatalogSourceRefetchesOldAnthropicCache(t *testing.T) {
+	fixture := readCatalogFixture(t)
+	fake, server := startCatalogServer(t, fixture)
+	clock := newFakeClock()
+	stateDir := t.TempDir()
+	source := newCatalogSource(t, catalogOptions(server.URL, stateDir, clock))
+
+	catalog, err := parseCatalog(fixture, testProvider, server.URL)
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	models := catalog.SortedModels()
+	for i := range models {
+		if models[i].ID == "anthropic-model" {
+			models[i].Dialect = DialectChat
+			models[i].BaseURL = testBaseURL
+			models[i].Translated = true
+		}
+	}
+	cached := catalogCacheFile{
+		CacheVersion: 4,
+		Source:       server.URL,
+		Provider:     testProvider,
+		FetchedAt:    clock.Now().UTC().Format(time.RFC3339),
+		ETag:         `"v1"`,
+		Models:       models,
+	}
+	writeFileMode(t, CatalogCachePath(stateDir, testProvider), marshalCache(t, cached), 0o600)
+
+	loaded, err := source.Load(t.Context(), testProvider)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	anthropic := loaded.Models["anthropic-model"]
+	if anthropic.Dialect != DialectAnthropic || anthropic.Translated {
+		t.Errorf("anthropic dialect = %q translated=%v, want native Anthropic", anthropic.Dialect, anthropic.Translated)
+	}
+	if want := "https://opencode.ai/inference/go/anthropic/v1"; anthropic.BaseURL != want {
+		t.Errorf("anthropic base URL = %q, want %q", anthropic.BaseURL, want)
 	}
 	if got := fake.recorded().count; got != 1 {
 		t.Errorf("HTTP requests = %d, want 1 to refresh the old cache", got)

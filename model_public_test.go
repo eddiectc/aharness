@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,6 +229,168 @@ func TestDiscoverGeminiModelBaseURLOverrideRuns(t *testing.T) {
 	}
 	if sawUserAgent != "aharness-test/1.0" {
 		t.Errorf("User-Agent = %q, want aharness-test/1.0", sawUserAgent)
+	}
+}
+
+const anthropicCatalogFixture = `{
+  "testprovider": {
+    "npm": "@ai-sdk/openai-compatible",
+    "api": "https://opencode.ai/inference/go/openai/v1",
+    "models": {
+      "claude-haiku-5-5": {
+        "name": "Claude Haiku 5.5",
+        "tool_call": true,
+        "limit": {"context": 200000, "output": 64000},
+        "modalities": {"output": ["text"]},
+        "reasoning": true,
+        "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}],
+        "provider": {
+          "npm": "@ai-sdk/anthropic",
+          "api": "https://opencode.ai/inference/go/anthropic/v1"
+        }
+      }
+    }
+  }
+}`
+
+func TestDiscoverAnthropicModelRoute(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/api.json") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, anthropicCatalogFixture)
+	}))
+	defer server.Close()
+
+	discovered, err := aharness.DiscoverModel(context.Background(), aharness.DiscoverModelOptions{
+		Catalog: aharness.CatalogConfig{
+			URL:        server.URL + "/api.json",
+			StateDir:   t.TempDir(),
+			HTTPClient: server.Client(),
+			UserAgent:  "aharness-test/1.0",
+		},
+		Provider: "testprovider",
+		Model:    "claude-haiku-5-5",
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModel: %v", err)
+	}
+	wantBaseURL := "https://opencode.ai/inference/go/anthropic/v1"
+	if discovered.Spec.Dialect != aharness.DialectAnthropic || discovered.Spec.BaseURL != wantBaseURL {
+		t.Fatalf("discovered spec = %+v, want dialect anthropic and base URL %q", discovered.Spec, wantBaseURL)
+	}
+}
+
+func TestDiscoverAnthropicModelBaseURLOverrideRuns(t *testing.T) {
+	type capturedRequest struct {
+		path      string
+		auth      string
+		apiKey    string
+		version   string
+		session   string
+		userAgent string
+		userID    string
+	}
+	var (
+		mu       sync.Mutex
+		captured capturedRequest
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/api.json"):
+			_, _ = fmt.Fprint(w, anthropicCatalogFixture)
+		case r.URL.Path == "/messages":
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read anthropic request: %v", err)
+			}
+			var body struct {
+				Metadata *struct {
+					UserID string `json:"user_id"`
+				} `json:"metadata"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil {
+				t.Errorf("decode anthropic request: %v", err)
+			}
+			mu.Lock()
+			captured = capturedRequest{
+				path:      r.URL.Path,
+				auth:      r.Header.Get("Authorization"),
+				apiKey:    r.Header.Get("x-api-key"),
+				version:   r.Header.Get("anthropic-version"),
+				session:   r.Header.Get("x-opencode-session"),
+				userAgent: r.Header.Get("User-Agent"),
+			}
+			if body.Metadata != nil {
+				captured.userID = body.Metadata.UserID
+			}
+			mu.Unlock()
+			_, _ = fmt.Fprint(w, `{"content":[{"type":"text","text":"anthropic hello"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":2}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	discovered, err := aharness.DiscoverModel(context.Background(), aharness.DiscoverModelOptions{
+		Catalog: aharness.CatalogConfig{
+			URL:        server.URL + "/api.json",
+			StateDir:   t.TempDir(),
+			HTTPClient: server.Client(),
+			UserAgent:  "aharness-test/1.0",
+		},
+		Provider:   "testprovider",
+		Model:      "claude-haiku-5-5",
+		APIKey:     "token-anthropic",
+		BaseURL:    server.URL,
+		HTTPClient: server.Client(),
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModel: %v", err)
+	}
+	if discovered.Spec.Dialect != aharness.DialectAnthropic {
+		t.Fatalf("dialect = %q, want anthropic", discovered.Spec.Dialect)
+	}
+	ag, err := aharness.New(context.Background(), aharness.Config{
+		Workspace: t.TempDir(),
+		StateDir:  t.TempDir(),
+		UserAgent: "aharness-test/1.0",
+		Model:     discovered,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer func() { _ = ag.Close() }()
+	result, err := ag.Run(context.Background(), "hello", aharness.RunOptions{})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if result.Status != aharness.StopCompleted || result.FinalText != "anthropic hello" {
+		t.Fatalf("result = %+v", result)
+	}
+	mu.Lock()
+	got := captured
+	mu.Unlock()
+	if got.path != "/messages" {
+		t.Errorf("request path = %q, want /messages", got.path)
+	}
+	if got.auth != "Bearer token-anthropic" {
+		t.Errorf("Authorization = %q, want bearer token", got.auth)
+	}
+	if got.apiKey != "token-anthropic" {
+		t.Errorf("x-api-key = %q, want token-anthropic", got.apiKey)
+	}
+	if got.version == "" {
+		t.Error("anthropic-version header is empty")
+	}
+	if got.userAgent != "aharness-test/1.0" {
+		t.Errorf("User-Agent = %q, want aharness-test/1.0", got.userAgent)
+	}
+	if got.session == "" || got.userID != got.session {
+		t.Errorf("x-opencode-session = %q, metadata.user_id = %q, want the run session ID in both", got.session, got.userID)
 	}
 }
 

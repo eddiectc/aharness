@@ -10,7 +10,7 @@ normative for §3.1, §3.2, and §3.3 except §3.2.1.
 | `aharness` (module root) | Public high-level facade: `Config`, `Agent`, `New`/`Resume`/`Fork`, runs, events, results, state, model and tool DTOs, built-in model/catalog helpers, delegation, and errors. Copies DTOs at the boundary; imports the component packages only. |
 | `agent/` | Runner, run lifecycle, turn execution, stop policy, retry policy, display events, history reconstruction, operation interrupts, state reconstruction, repeated-failure detection, projection/compaction, agent definitions and prompt templates, the subagent spawner, tool policy, and custom-tool projection. |
 | `engine/` | Host-agnostic composition layer: new/resume/fork resolution, workspace/state/work-dir setup, `session_start` recording, fork contract overrides, per-run registry/spawner/runner wiring, and lock-free session inspection/listing. |
-| `model/` | Canonical types; Chat Completions, Responses, and Gemini adapters; buffered and SSE transport; shared HTTP plumbing; typed transport errors; models.dev catalog discovery, cache, and SDK-to-dialect mapping. |
+| `model/` | Canonical types; Chat Completions, Responses, Gemini, and Anthropic adapters; buffered and SSE transport; shared HTTP plumbing; typed transport errors; models.dev catalog discovery, cache, and SDK-to-dialect mapping. |
 | `tools/` | Registry, argument validation, result shape, workspace containment policy, the workspace, web, image, and 3D model tools, and the `delegate` spawn interface. |
 | `session/` | Event envelope, v2 JSONL store, locking, torn-line repair, fork copy, replay-ready reader. |
 
@@ -86,6 +86,7 @@ model/
   openai_chat.go      # Chat Completions buffered + SSE adapter
   openai_responses.go # Responses buffered + SSE adapter
   gemini.go           # Gemini generateContent buffered + SSE adapter
+  anthropic.go        # Anthropic Messages buffered + SSE adapter
   http.go             # shared request, body cap, SSE decoder, errors
   errors.go
 tools/
@@ -168,12 +169,14 @@ is the contract for hosts that mix levels today.
   The host constructs the models.dev implementation with the HTTP client, state
   directory, clock, and TTL; tests inject a fake `CatalogSource` or an
   `httptest` server.
-- `model.OpenAIChat`, `model.OpenAIResponses`, and `model.Gemini` - concrete
-  dialect adapters with `Complete(ctx, model.Request) (model.Response, error)`.
+- `model.OpenAIChat`, `model.OpenAIResponses`, `model.Gemini`, and
+  `model.Anthropic` - concrete dialect adapters with
+  `Complete(ctx, model.Request) (model.Response, error)`.
   `model.Request`
   carries the projected messages with the versioned system prompt first, tool
-  schemas, an optional `max_output_tokens` (zero omits the wire field), an
-  optional `thinking_effort` (empty omits the wire field and means the
+  schemas, an optional `max_output_tokens` (zero omits the wire field, except
+  Anthropic Messages' required 8192-token default), an optional `thinking_effort`
+  (empty omits the wire field and means the
   provider/model default), and model name. `model.Response` carries assistant
   text, display-only thinking text, zero or more tool calls (canonical call ID,
   name, raw JSON arguments), a normalized finish reason (`stop`, `length`,

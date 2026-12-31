@@ -59,6 +59,9 @@ type httpTransport struct {
 	token         string
 	sessionID     string
 	userAgent     string
+	// headers carries dialect-specific request headers in addition to the
+	// shared auth, content-type, session, and user-agent headers.
+	headers map[string]string
 }
 
 // ValidateBaseURL checks an OpenAI-compatible endpoint. Empty selects
@@ -246,6 +249,9 @@ func (t *httpTransport) do(ctx context.Context, target string, payload any, stre
 	}
 	req.Header.Set("x-opencode-session", t.sessionID)
 	req.Header.Set("User-Agent", t.userAgent)
+	for name, value := range t.headers {
+		req.Header.Set(name, value)
+	}
 
 	client := t.client
 	if stream {
@@ -450,6 +456,7 @@ func isContextOverflow(body string) bool {
 		"maximum context length",
 		"too many tokens",
 		"prompt is too long",
+		"exceed context limit",
 		"exceeds the maximum number of tokens",
 	} {
 		if strings.Contains(lower, marker) {

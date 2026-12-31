@@ -172,6 +172,18 @@ func TestNewAdapterTargets(t *testing.T) {
 	if got, want := responses.transport.client.Timeout, DefaultHTTPTimeout; got != want {
 		t.Errorf("responses client timeout = %v, want %v", got, want)
 	}
+
+	anthropic := NewAnthropic("http://provider.test/v1/", testToken, testSessionID, testVersion, 0)
+	if got, want := anthropic.transport.url, "http://provider.test/v1/messages"; got != want {
+		t.Errorf("anthropic URL = %q, want %q", got, want)
+	}
+	if got, want := anthropic.transport.client.Timeout, DefaultHTTPTimeout; got != want {
+		t.Errorf("anthropic client timeout = %v, want %v", got, want)
+	}
+	empty := NewAnthropic("", testToken, testSessionID, testVersion, 0)
+	if got, want := empty.transport.url, DefaultBaseURL+"/messages"; got != want {
+		t.Errorf("default anthropic URL = %q, want %q", got, want)
+	}
 }
 
 func TestNewAdapterTimeoutOverride(t *testing.T) {
@@ -192,6 +204,10 @@ func TestNewAdapterTimeoutOverride(t *testing.T) {
 			responses := NewOpenAIResponses("", testToken, testSessionID, testVersion, tc.timeout)
 			if got := responses.transport.client.Timeout; got != tc.want {
 				t.Errorf("responses client timeout = %v, want %v", got, tc.want)
+			}
+			anthropic := NewAnthropic("", testToken, testSessionID, testVersion, tc.timeout)
+			if got := anthropic.transport.client.Timeout; got != tc.want {
+				t.Errorf("anthropic client timeout = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -257,6 +273,24 @@ func TestAdapterRequiredHeaders(t *testing.T) {
 			wantToken: false,
 			newAdapter: func(baseURL, token string) Completer {
 				return NewGemini(baseURL, token, testSessionID, testVersion, 0)
+			},
+		},
+		{
+			name:      "anthropic with token",
+			path:      "/messages",
+			response:  `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
+			wantToken: true,
+			newAdapter: func(baseURL, token string) Completer {
+				return NewAnthropic(baseURL, token, testSessionID, testVersion, 0)
+			},
+		},
+		{
+			name:      "anthropic without token",
+			path:      "/messages",
+			response:  `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
+			wantToken: false,
+			newAdapter: func(baseURL, token string) Completer {
+				return NewAnthropic(baseURL, token, testSessionID, testVersion, 0)
 			},
 		},
 	}
@@ -361,6 +395,12 @@ func TestAdapterResponseErrors(t *testing.T) {
 				return NewGemini(baseURL, testToken, testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name: "anthropic",
+			newAdapter: func(baseURL string) Completer {
+				return NewAnthropic(baseURL, testToken, testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, adapter := range adapters {
 		t.Run(adapter.name, func(t *testing.T) {
@@ -385,6 +425,7 @@ func TestContextOverflowMarkers(t *testing.T) {
 		"MAXIMUM CONTEXT LENGTH is 8192 tokens",
 		"Too Many Tokens in request",
 		"prompt is too long",
+		"input length and `max_tokens` exceed context limit: 194012 + 21333 > 200000",
 		"The input token count (2000000) exceeds the maximum number of tokens allowed (1048576)",
 	}
 	for _, message := range messages {
@@ -554,6 +595,13 @@ func TestWithUserAgent(t *testing.T) {
 				return NewGemini(base, "", testSessionID, testVersion, 0)
 			},
 		},
+		{
+			name: "anthropic",
+			body: `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`,
+			new: func(base string) completer {
+				return NewAnthropic(base, "", testSessionID, testVersion, 0)
+			},
+		},
 	}
 	for _, tc := range cases {
 		for _, ua := range []struct {
@@ -578,6 +626,8 @@ func TestWithUserAgent(t *testing.T) {
 				case *OpenAIResponses:
 					adapter = a.WithUserAgent(ua.set)
 				case *Gemini:
+					adapter = a.WithUserAgent(ua.set)
+				case *Anthropic:
 					adapter = a.WithUserAgent(ua.set)
 				}
 				if _, err := adapter.Complete(t.Context(), Request{Model: "model", Messages: []Message{{Role: RoleUser, Content: "hi"}}}); err != nil {
@@ -623,6 +673,14 @@ func TestAdapterRequiresUserAgent(t *testing.T) {
 				Complete(context.Context, Request) (Response, error)
 			} {
 				return NewGemini("https://provider.test", "", testSessionID, "", 0)
+			},
+		},
+		{
+			name: "anthropic",
+			new: func() interface {
+				Complete(context.Context, Request) (Response, error)
+			} {
+				return NewAnthropic("https://provider.test", "", testSessionID, "", 0)
 			},
 		},
 	}

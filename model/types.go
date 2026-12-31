@@ -268,6 +268,16 @@ func responseContentBytes(resp Response) int {
 	return n
 }
 
+// supportedDialect reports whether this harness ships an adapter for d.
+func supportedDialect(d Dialect) bool {
+	switch d {
+	case DialectChat, DialectResponses, DialectGemini, DialectAnthropic:
+		return true
+	default:
+		return false
+	}
+}
+
 // Dialect identifies the wire dialect used by a model.
 type Dialect string
 
@@ -275,6 +285,7 @@ const (
 	DialectChat      Dialect = "openai-chat"
 	DialectResponses Dialect = "openai-responses"
 	DialectGemini    Dialect = "gemini"
+	DialectAnthropic Dialect = "anthropic"
 )
 
 // DefaultBaseURL is the legacy hosted opencode-go base URL. New sessions

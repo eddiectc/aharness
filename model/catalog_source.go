@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	catalogCacheVersion    = 4
+	catalogCacheVersion    = 5
 	maxCatalogModelIDBytes = 256
 	catalogCacheFileMode   = 0o600
 	catalogCacheDirMode    = 0o700
@@ -325,7 +325,7 @@ func (s *ModelsDevSource) readCache(provider string) (Catalog, bool) {
 }
 
 func validUsableCachedModel(m CatalogModel) bool {
-	if m.Dialect != DialectChat && m.Dialect != DialectResponses && m.Dialect != DialectGemini {
+	if !supportedDialect(m.Dialect) {
 		return false
 	}
 	if !m.ToolCall || m.ContextWindow <= 0 {
@@ -594,11 +594,19 @@ func normalizeCatalogModel(provider, id string, raw modelsDevModel, providerNPM,
 	}
 
 	baseURLSource := raw.Provider.API
-	if nativeDialect == "messages" {
-		baseURLSource = providerAPI
-	}
-	if baseURLSource == "" && nativeDialect != "generate-content" {
-		baseURLSource = providerAPI
+	if baseURLSource == "" {
+		switch nativeDialect {
+		case "generate-content":
+			// Google models require a model-level generateContent base.
+		case "messages":
+			// A provider whose own SDK is Anthropic may set the base once at
+			// provider level; a translated provider must set the model base.
+			if providerNPM == "@ai-sdk/anthropic" {
+				baseURLSource = providerAPI
+			}
+		default:
+			baseURLSource = providerAPI
+		}
 	}
 	baseURL, baseURLReason := discoveredBaseURL(baseURLSource)
 	if baseURLReason == "" && nativeDialect == "generate-content" {
@@ -748,9 +756,8 @@ func compareReasoningEfforts(a, b string) int {
 }
 
 // catalogSDK maps a models.dev SDK package to the effective dialect. Anthropic
-// models are translated through Chat today; Google models use the native
-// Gemini adapter. A future native Anthropic adapter must add its own
-// continuation cache and two-round conformance test; see
+// and Google models use their native adapters. A native dialect adapter owns
+// its continuation cache and two-round conformance test; see
 // docs/architecture/provider.md §2.4.
 func catalogSDK(sdk string) (dialect Dialect, nativeDialect string, translated, supported bool) {
 	switch sdk {
@@ -759,7 +766,7 @@ func catalogSDK(sdk string) (dialect Dialect, nativeDialect string, translated, 
 	case "@ai-sdk/openai":
 		return DialectResponses, "responses", false, true
 	case "@ai-sdk/anthropic":
-		return DialectChat, "messages", true, true
+		return DialectAnthropic, "messages", false, true
 	case "@ai-sdk/google":
 		return DialectGemini, "generate-content", false, true
 	default:
