@@ -133,10 +133,10 @@ never uses `http.DefaultClient`. With no caller client, buffered requests carry
 a total client timeout (15 minutes by default, selectable on the adapter) while
 streaming requests carry none: headers are bounded by the same value on the
 transport (unless the host replaced `http.DefaultTransport`) and the body by
-the stream idle timeout (Section 2.3). A caller-supplied client is used exactly
-as supplied on both paths and the timeout argument is ignored. A timeout error
-names the bound, elapsed time, and bytes received; provider error bodies are
-capped and redacted before logging.
+the stream idle timeout (Section 2.3). A supplied client overrides both defaults.
+With an Anthropic token, both paths reject redirects that change the scheme,
+host, or effective port. Timeout errors name the bound, elapsed time, and
+bytes received; provider error bodies are capped and redacted before logging.
 
 | Layer | Owns |
 |---|---|

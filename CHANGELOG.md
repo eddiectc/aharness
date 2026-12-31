@@ -8,6 +8,11 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Security
+
+- Keep Anthropic inference credentials on the configured origin for both
+  buffered and streaming requests, including with a caller-supplied HTTP client.
+
 ## [v0.19.0] - 2026-12-31
 
 This minor release adds LiteLLM catalog discovery, native Anthropic Messages,
