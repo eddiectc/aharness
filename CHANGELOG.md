@@ -8,6 +8,11 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.19.0] - 2026-12-31
+
+This minor release adds LiteLLM catalog discovery, native Anthropic Messages,
+OpenAI prompt-cache keys, and response timing. The session schema stays at v2.
+
 ### Added
 
 - `model.NewLiteLLMModelInfoSource` loads configured models, capabilities, and
@@ -26,14 +31,9 @@ changes are called out under **Changed** and **Removed**.
   `x-opencode-session` behavior, adds `x-api-key` and
   `anthropic-version: 2023-06-01`, and sends the run's session ID in top-level
   `metadata.user_id` for gateway channel affinity
-  ([#109](https://github.com/eddiectc/aharness/issues/109)). Catalog discovery
-  maps `@ai-sdk/anthropic` / `messages` entries to the native `anthropic`
-  dialect and uses the model-level Anthropic base URL (provider-level only when
-  the provider's own SDK is `@ai-sdk/anthropic`); the catalog cache version
-  advances to 5 so older fresh caches refetch. No session schema, prompt, tool
-  grant, projection, or concurrency contract changed, and `go.mod` is
-  unchanged. The real-provider smoke against the hosted Anthropic route is
-  pending; fake-provider tests cover mapping and continuation.
+  ([#109](https://github.com/eddiectc/aharness/issues/109)). The real-provider
+  smoke against the hosted Anthropic route is pending; fake-provider tests
+  cover mapping and continuation.
 
 - Both OpenAI adapters (`model.OpenAIChat` and `model.OpenAIResponses`) send
   the adapter's session ID as top-level `prompt_cache_key` on buffered and
@@ -53,6 +53,22 @@ changes are called out under **Changed** and **Removed**.
   timings from the latest response in the current run. `model_response` events
   record `first_token_ms` alongside `latency_ms`. The session schema stays v2,
   and older logs read the missing field as zero.
+
+### Changed
+
+- models.dev catalog discovery now routes `@ai-sdk/anthropic` / `messages`
+  models to the native `anthropic` dialect. A provider-level base URL is
+  accepted only when the provider itself uses `@ai-sdk/anthropic`; otherwise
+  the model is unavailable without a model-level base URL. Catalog cache
+  version 5 forces older caches to refetch.
+  Migration: If an affected model previously used a provider-level OpenAI
+  Chat URL, set `models.<id>.provider.api` to the Anthropic Messages base URL
+  without the `/messages` suffix.
+
+### Notes
+
+- Live smoke tests are also pending for authenticated LiteLLM `/model/info`
+  discovery and hosted `opencode-go` streaming and buffered response timing.
 
 ## [v0.18.1] - 2026-12-30
 
@@ -1215,7 +1231,8 @@ no binary, CLI, or TUI, and `go.mod` is unchanged by the release.
 - Real-provider smokes remain a release prerequisite for a stable release; the
   automated suite runs against fake providers.
 
-[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.19.0...HEAD
+[v0.19.0]: https://github.com/eddiectc/aharness/compare/v0.18.1...v0.19.0
 [v0.9.0]: https://github.com/eddiectc/aharness/compare/v0.8.0...v0.9.0
 [v0.8.0]: https://github.com/eddiectc/aharness/compare/v0.7.2...v0.8.0
 [v0.7.2]: https://github.com/eddiectc/aharness/compare/v0.7.1...v0.7.2
