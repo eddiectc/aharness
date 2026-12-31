@@ -146,6 +146,11 @@ request like any other change. Tag only after the release PR merges: an
 early tag fires the `release` workflow while the tag-is-on-`main` check
 still fails, and that red run pins itself to the PR head.
 
+PR review governs the merge, not the tag push. Once the release PR is merged,
+an explicit go-ahead from a maintainer authorizes the agent to push the tag
+after the local preflight below. Do not re-audit the merge approval or ask for
+a second approval. This does not authorize the agent to approve or merge a PR.
+
 1. Cut a release branch from `main`:
    `git checkout main && git pull && git checkout -b release-vX.Y.Z`.
 2. Move `## [Unreleased]` to `## [vX.Y.Z] - YYYY-MM-DD` in
