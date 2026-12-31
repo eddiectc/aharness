@@ -34,9 +34,9 @@ changes are called out under **Changed** and **Removed**.
 - Both OpenAI adapters (`model.OpenAIChat` and `model.OpenAIResponses`) send
   the adapter's session ID as top-level `prompt_cache_key` on buffered and
   streaming requests, matching the `x-opencode-session` header; an empty
-  session ID omits the field. This keeps prompt-cache routing and gateway
-  channel affinity pinned to one session without adding a canonical model
-  field or changing the session schema
+  session ID omits the field. This provides compatible providers and gateways
+  with the session key they use for prompt-cache routing and channel affinity,
+  without adding a canonical model field or changing the session schema
   ([#110](https://github.com/eddiectc/aharness/issues/110)). `go.mod` is
   unchanged; a live gateway smoke is pending and fake-provider tests cover the
   request body.
