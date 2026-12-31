@@ -45,7 +45,8 @@ func newOpenAIResponses(baseURL, token, sessionID, userAgent string, timeout tim
 }
 
 // WithSessionID returns a copy of the adapter that sends the given session ID
-// in its provider header. The continuation cache is not shared, so a caller
+// in its provider header and as top-level prompt_cache_key. An empty session
+// ID omits the body field. The continuation cache is not shared, so a caller
 // must build one adapter per session.
 func (a *OpenAIResponses) WithSessionID(sessionID string) *OpenAIResponses {
 	transport := *a.transport
@@ -102,6 +103,7 @@ func (a *OpenAIResponses) WithStreamLoopGuard(enabled bool) *OpenAIResponses {
 
 type responsesRequest struct {
 	Model           string              `json:"model"`
+	PromptCacheKey  string              `json:"prompt_cache_key,omitempty"`
 	Instructions    string              `json:"instructions,omitempty"`
 	Input           []any               `json:"input"`
 	Tools           []responsesTool     `json:"tools,omitempty"`
@@ -314,6 +316,7 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 func (a *OpenAIResponses) payload(req Request) responsesRequest {
 	payload := responsesRequest{
 		Model:           req.Model,
+		PromptCacheKey:  a.transport.sessionID,
 		Input:           make([]any, 0, len(req.Messages)),
 		Tools:           make([]responsesTool, 0, len(req.Tools)),
 		MaxOutputTokens: req.MaxOutputTokens,
