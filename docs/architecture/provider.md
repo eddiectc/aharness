@@ -298,12 +298,12 @@ type StreamCompleter interface {
 }
 ```
 
-`CompleteStream` is used when streaming is requested; `Start` enables it, `Run`
-is buffered, and an explicit request not to stream is a config error. The agent
-keeps `Completer` and falls back to `Complete` when the adapter does not stream.
-A nil callback discards that kind. Both callbacks are display-only; the returned
-`Response` is authoritative and the only transcript record. Tool calls assemble
-inside the adapter and are never exposed as deltas.
+`Start` uses `CompleteStream`, falling back to `Complete` when unavailable;
+`Run` is buffered. An explicit request not to stream is a config error.
+Callbacks are optional and display-only; the returned `Response` is authoritative.
+All four adapters measure `FirstTokenLatency` from issuing the HTTP request to
+its first nonempty text, thinking, or tool arguments, streamed or decoded whole.
+Tool-argument deltas are never displayed, and empty placeholders do not count.
 
 - Chat Completions sends `stream: true` and
   `stream_options: {"include_usage": true}`. It assembles text, thinking text
@@ -319,14 +319,14 @@ inside the adapter and are never exposed as deltas.
   completed response is authoritative; its reasoning item, when present,
   replaces the accumulated streamed thinking.
 - Gemini consumes SSE chunks of `GenerateContentResponse`: `thought` and text
-  parts stream display deltas, complete `functionCall` parts assemble tool
-  calls, and `finishReason`/`usageMetadata` arrive in the stream. A provider
-  error object in a chunk maps to a typed error; usage is required by EOF.
+  parts stream display deltas, and whole `functionCall` parts count as argument
+  deltas for timing. `finishReason`/`usageMetadata` arrive in the stream. A
+  provider error object maps to a typed error; usage is required by EOF.
 - Anthropic consumes `message_start`, `content_block_start`/`delta`/`stop`,
-  `message_delta`, `message_stop`, `ping`, and `error` events. Text, thinking,
-  and signature deltas assemble blocks; cumulative usage merges by field, both
-  `message_stop` and usage are required, and an error event maps to a typed
-  error.
+  `message_delta`, `message_stop`, `ping`, and `error`. An opening empty tool
+  input counts only if no argument deltas replace it. Text, thinking, and signature
+  deltas assemble blocks; cumulative usage merges by field. `message_stop`
+  and usage are required; an error event maps to a typed error.
 - A 2xx response whose content type is not `text/event-stream` is decoded as a
   normal JSON response, so local compatible servers keep working.
 - Final usage is required. A completed stream without usage is a

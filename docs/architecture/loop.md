@@ -47,9 +47,10 @@ normative for §4.
    failed transport attempt that will be retried appends `model_retry` with its
    attempt number, error class, HTTP status, and delay. The successful attempt
    appends exactly one `model_response`, including text, tool calls, finish
-   reason, usage, latency, attempt number, and `streamed`; thinking text is
-   never included. Failed attempts do not append `model_response`. A response
-   over 1 MiB is `protocol_error` before any tool executes.
+   reason, usage, response and first-token latency, attempt number, and
+   `streamed`; thinking text is never included. Failed attempts do not append
+   `model_response`. A response over 1 MiB is `protocol_error` before any tool
+   executes.
 8. If there are no tool calls, act on the normalized finish reason: `stop` (or
    absent) consumes any steering line already pending and continues if one was
    appended; otherwise it reads the checklist with `agent.RestoreTodo` and, when

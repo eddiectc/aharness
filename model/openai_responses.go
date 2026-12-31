@@ -266,7 +266,8 @@ type responsesStreamEvent struct {
 // maps the returned output items back into the canonical response. The full
 // projected input is replayed; server-side conversation state is never used.
 func (a *OpenAIResponses) Complete(ctx context.Context, req Request) (Response, error) {
-	body, err := a.transport.post(ctx, a.payload(req))
+	payload := a.payload(req)
+	body, started, err := a.transport.post(ctx, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -274,6 +275,7 @@ func (a *OpenAIResponses) Complete(ctx context.Context, req Request) (Response, 
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 	a.rememberContinuation(completion.Response, completion.reasoningItems)
 	return completion.Response, nil
 }
@@ -286,7 +288,7 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 	payload.Stream = true
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStream(streamCtx, cancel, payload)
+	resp, started, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -299,16 +301,19 @@ func (a *OpenAIResponses) CompleteStream(ctx context.Context, req Request, strea
 		if err != nil {
 			return Response{}, err
 		}
+		completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 		a.rememberContinuation(completion.Response, completion.reasoningItems)
 		return completion.Response, nil
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeResponsesStreamFull(resp.Body, stream, a.transport.token, a.transport.loopGuard)
+	timer := firstTokenTimer{started: started}
+	completion, err := consumeResponsesStreamFull(resp.Body, stream, a.transport.token, a.transport.loopGuard, &timer)
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = timer.latency()
 	a.rememberContinuation(completion.Response, completion.reasoningItems)
 	return completion.Response, nil
 }
@@ -445,14 +450,14 @@ func decodeResponsesCompletion(body []byte, token string) (responsesCompletion, 
 }
 
 func consumeResponsesStream(r io.Reader, stream StreamHandler, token string) (Response, error) {
-	completion, err := consumeResponsesStreamFull(r, stream, token, true)
+	completion, err := consumeResponsesStreamFull(r, stream, token, true, nil)
 	if err != nil {
 		return Response{}, err
 	}
 	return completion.Response, nil
 }
 
-func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool) (responsesCompletion, error) {
+func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool, timer *firstTokenTimer) (responsesCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		emittedText  strings.Builder
@@ -490,6 +495,7 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string,
 			if decoded.Delta == "" {
 				continue
 			}
+			timer.mark()
 			if emittedBytes+len(decoded.Delta) > MaxCanonicalResponse {
 				return fail(&ProtocolError{Err: fmt.Errorf("streamed text exceeds %d bytes", MaxCanonicalResponse)})
 			}
@@ -510,6 +516,7 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string,
 			if delta == "" {
 				continue
 			}
+			timer.mark()
 			delta = acceptReasoning(reasoning.Len(), delta)
 			if delta == "" {
 				continue
@@ -520,9 +527,12 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string,
 			}
 		case "response.function_call_arguments.delta":
 			// Tool calls are assembled from the terminal response event; the
-			// fragment is accepted for protocol compatibility.
+			// fragment is used for timing, not display or assembly.
 			if err := jsonv2.Unmarshal(event.Data, &decoded); err != nil {
 				return fail(&ProtocolError{Err: fmt.Errorf("decode function call arguments delta: %w", err)})
+			}
+			if decoded.Delta != "" {
+				timer.mark()
 			}
 		case "response.completed", "response.incomplete":
 			if err := jsonv2.Unmarshal(event.Data, &decoded); err != nil {
@@ -547,6 +557,9 @@ func consumeResponsesStreamFull(r io.Reader, stream StreamHandler, token string,
 				return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 			}
 			resp.Streamed = true
+			if resp.hasContent() {
+				timer.mark()
+			}
 			return responsesCompletion{Response: resp, reasoningItems: items}, nil
 		case "response.failed":
 			if err := jsonv2.Unmarshal(event.Data, &decoded); err != nil {

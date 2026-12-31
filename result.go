@@ -54,6 +54,10 @@ type Result struct {
 	// time. Both match RunFinished.
 	Reason   string        `json:"reason,omitempty"`
 	Duration time.Duration `json:"duration,omitempty"`
+	// Latency and FirstTokenLatency describe the last recorded model response
+	// in this run. Both are zero if no response was recorded.
+	Latency           time.Duration `json:"latency,omitzero"`
+	FirstTokenLatency time.Duration `json:"first_token_latency,omitzero"`
 
 	SubagentTurns        int   `json:"subagent_turns,omitempty"`
 	SubagentUsage        Usage `json:"subagent_usage,omitempty"`
@@ -357,6 +361,8 @@ func fromInternalResult(result agent.Result, session string, err error) Result {
 		Children:             fromInternalChildren(result.Children),
 		Reason:               result.Reason,
 		Duration:             result.Duration,
+		Latency:              result.Latency,
+		FirstTokenLatency:    result.FirstTokenLatency,
 	}
 }
 

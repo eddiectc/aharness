@@ -90,7 +90,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(result.FinalText)
+	fmt.Printf("%s\nResponse latency: %s\n", result.FinalText, result.Latency)
 }
 ```
 
@@ -113,10 +113,10 @@ surface, field-level rules, and compatibility rules are in
   text and reasoning deltas, tool start and completion, notices, recorded
   messages, delegated-child progress, and the terminal `RunFinished`. Events
   are display-only; the session log is the durable record. `ViewEvent` projects
-  an event to flat JSON with a `kind` discriminator, and `Transcript` and
-  `Agent.Transcript` read a display transcript from a byte snapshot without the
-  session lock, so a running session stays readable. See
-  [architecture §3.3](docs/architecture/packages.md#33-host-observation-contracts).
+  an event to flat JSON with a `kind` discriminator. `Transcript` and
+  `Agent.Transcript` read without the session lock. `ResponseCompleted`,
+  assistant transcript items, and `Result` expose response and first-token
+  latency. See [architecture §3.3](docs/architecture/packages.md#33-host-observation-contracts).
 - **Models and identity.** `OpenAIModel` builds a Chat Completions, Responses,
   Gemini generateContent, or Anthropic Messages adapter for an explicit
   endpoint, including a Gemini model resource base URL and explicit overrides;

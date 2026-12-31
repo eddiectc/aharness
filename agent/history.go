@@ -33,8 +33,9 @@ const (
 )
 
 // HistoryItem is one display-only transcript entry reconstructed from the
-// durable log. Text is capped and sanitized for invalid UTF-8; it is markdown
-// source for assistant items and must be rendered by the view.
+// durable log. An assistant item represents one model response and may have
+// no text. Text is capped and sanitized for invalid UTF-8; assistant text is
+// markdown source and must be rendered by the view.
 type HistoryItem struct {
 	Kind      HistoryKind
 	Run       int
@@ -65,6 +66,10 @@ type HistoryItem struct {
 	Duration   time.Duration
 	Turns      int
 	Usage      model.Usage
+	// Latency and FirstTokenLatency are the recorded response timings on
+	// HistoryAssistant items, at millisecond precision.
+	Latency           time.Duration
+	FirstTokenLatency time.Duration
 }
 
 // History reconstructs a capped, display-only transcript from v2 events. It
@@ -149,10 +154,15 @@ func (b *historyBuilder) add(ev session.Event) error {
 		if err := decodeEventData(ev, &data); err != nil {
 			return err
 		}
-		text := capText(cleanText(data.Text), maxHistoryItemBytes)
-		if text != "" {
-			b.append(HistoryItem{Kind: HistoryAssistant, Run: b.run, Turn: ev.Turn, Text: text, Usage: data.Usage})
-		}
+		b.append(HistoryItem{
+			Kind:              HistoryAssistant,
+			Run:               b.run,
+			Turn:              ev.Turn,
+			Text:              capText(cleanText(data.Text), maxHistoryItemBytes),
+			Usage:             data.Usage,
+			Latency:           time.Duration(data.LatencyMS) * time.Millisecond,
+			FirstTokenLatency: time.Duration(data.FirstTokenMS) * time.Millisecond,
+		})
 		for _, call := range data.ToolCalls {
 			b.append(HistoryItem{
 				Kind:      HistoryTool,

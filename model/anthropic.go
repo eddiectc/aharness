@@ -277,7 +277,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 	if err != nil {
 		return Response{}, err
 	}
-	body, err := a.transport.post(ctx, payload)
+	body, started, err := a.transport.post(ctx, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -285,6 +285,7 @@ func (a *Anthropic) Complete(ctx context.Context, req Request) (Response, error)
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 	a.rememberContinuation(completion.Response, completion.continuation)
 	return completion.Response, nil
 }
@@ -299,7 +300,7 @@ func (a *Anthropic) CompleteStream(ctx context.Context, req Request, stream Stre
 	payload.Stream = true
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStream(streamCtx, cancel, payload)
+	resp, started, err := a.transport.postStream(streamCtx, cancel, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -312,16 +313,19 @@ func (a *Anthropic) CompleteStream(ctx context.Context, req Request, stream Stre
 		if err != nil {
 			return Response{}, err
 		}
+		completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 		a.rememberContinuation(completion.Response, completion.continuation)
 		return completion.Response, nil
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeAnthropicStream(resp.Body, stream, a.transport.token, a.transport.loopGuard)
+	timer := firstTokenTimer{started: started}
+	completion, err := consumeAnthropicStream(resp.Body, stream, a.transport.token, a.transport.loopGuard, &timer)
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = timer.latency()
 	a.rememberContinuation(completion.Response, completion.continuation)
 	return completion.Response, nil
 }
@@ -744,16 +748,17 @@ type anthropicStreamDelta struct {
 }
 
 type anthropicStreamBlock struct {
-	kind        string
-	id          string
-	name        string
-	startInput  json.RawMessage
-	thinking    strings.Builder
-	signature   strings.Builder
-	data        string
-	partialJSON strings.Builder
-	overflow    bool
-	stopped     bool
+	kind         string
+	id           string
+	name         string
+	startInput   json.RawMessage
+	emptyInputAt time.Time
+	thinking     strings.Builder
+	signature    strings.Builder
+	data         string
+	partialJSON  strings.Builder
+	overflow     bool
+	stopped      bool
 }
 
 func (b *anthropicStreamBlock) addThinking(delta string) {
@@ -796,7 +801,7 @@ func (b *anthropicStreamBlock) toolCall() (ToolCall, error) {
 	return ToolCall{ID: b.id, Name: b.name, Arguments: validated}, nil
 }
 
-func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool) (anthropicCompletion, error) {
+func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool, timer *firstTokenTimer) (anthropicCompletion, error) {
 	dec := newSSEDecoder(r)
 	var (
 		text         strings.Builder
@@ -821,6 +826,7 @@ func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loo
 		if delta == "" {
 			return nil
 		}
+		timer.mark()
 		if text.Len()+argBytes+len(delta) > MaxCanonicalResponse {
 			return &ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)}
 		}
@@ -833,6 +839,9 @@ func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loo
 		return nil
 	}
 	addReasoning := func(delta string) error {
+		if delta != "" {
+			timer.mark()
+		}
 		delta = acceptReasoning(reasoning.Len(), delta)
 		if delta == "" {
 			return nil
@@ -906,6 +915,16 @@ func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loo
 				if err := addReasoning(start.Thinking); err != nil {
 					return anthropicCompletion{}, err
 				}
+			case "tool_use":
+				input := bytes.TrimSpace(start.Input)
+				if timer != nil && len(input) >= 2 && input[0] == '{' {
+					if len(bytes.TrimSpace(input[1:len(input)-1])) == 0 {
+						// An empty object is a placeholder if argument deltas follow.
+						block.emptyInputAt = time.Now()
+					} else {
+						timer.mark()
+					}
+				}
 			}
 			blocks[chunk.Index] = block
 			order = append(order, chunk.Index)
@@ -933,6 +952,7 @@ func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loo
 				if block.kind != "tool_use" || delta.PartialJSON == "" {
 					continue
 				}
+				timer.mark()
 				if text.Len()+argBytes+len(delta.PartialJSON) > MaxCanonicalResponse {
 					return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 				}
@@ -1032,6 +1052,9 @@ func consumeAnthropicStream(r io.Reader, stream StreamHandler, token string, loo
 				return fail(&ProtocolError{Err: fmt.Errorf("duplicate tool call id %q", call.ID)})
 			}
 			seen[call.ID] = struct{}{}
+			if block.partialJSON.Len() == 0 {
+				timer.markAt(block.emptyInputAt)
+			}
 			calls = append(calls, call)
 		}
 	}

@@ -132,14 +132,14 @@ payloads are `json.RawMessage`, decoded by their producers. `agent` is the only
 orchestrator. Add a package only when a second consumer or a clear boundary
 justifies it; do not add `pkg/`, `util`, `common`, or `types`.
 
-**Component field crosswalk.** The facade and the component packages name the
-same inputs differently by design; a component host should use its package's
-name, not assume the facade's shape:
+**Component field crosswalk.** Use the names and types for the API level you
+are calling instead of assuming the facade's shape:
 
 | Concept | Facade | Component |
 |---|---|---|
 | Harness/build version | `Config` uses `Version()` internally | `engine.Spec.Version` ↔ `agent.Config.HarnessVersion` |
 | Per-run wall clock | `Config.RunTimeout` / `RunOptions.Timeout` | `engine.Spec.RunTimeout` / `RunSpec.RunTimeout` ↔ `agent.Config.SessionTimeout` |
+| Response timing | `Response.FirstTokenLatency`; `Latency` and `FirstTokenLatency` on `ResponseCompleted`, `TranscriptItem`, and `Result`; `EventView.LatencyMS` and `EventView.FirstTokenMS` | `model.Response.FirstTokenLatency`; `Latency` and `FirstTokenLatency` on `agent.ResponseCompleted`, `agent.HistoryItem`, and `agent.Result` |
 | Thinking effort | `Config.ThinkingEffort` (`*string`, tri-state) | `engine.Spec.ThinkingEffort` (`*string`) ↔ `agent.Config.ThinkingEffort` (`string`, empty means default) |
 | Image capability | `ModelSpec.ImageInput` (`*bool`, nil means unknown); `RunOptions.Model` re-resolves it per run | `engine.RunSpec.ImageInput` (`*bool`, applied when `Model` is set) ↔ `tools.Options.ImageInput` / `tools.Registry.SetImageInput` ↔ `agent.ModelResolution.ImageInput` for a child |
 | Host identity | `Config.UserAgent` | `engine.Spec.UserAgent` (required); `tools.Options.UserAgent` is filled from it |
@@ -180,8 +180,8 @@ is the contract for hosts that mix levels today.
   provider/model default), and model name. `model.Response` carries assistant
   text, display-only thinking text, zero or more tool calls (canonical call ID,
   name, raw JSON arguments), a normalized finish reason (`stop`, `length`,
-  `tool_calls`, `content_filter`, or `other`), usage, and display-only
-  `Reasoning`/`Streamed` fields. Adapters guarantee a
+  `tool_calls`, `content_filter`, or `other`), usage, `Streamed`, and
+  [first-token latency](provider.md#23-streaming). Adapters guarantee a
   non-empty call ID; for a dialect that supplies IDs, a missing or duplicate ID
   is `protocol_error` and is not repaired. Typed errors (`HTTPError`,
   `TransportError`, `ProtocolError`, `PartialError`, and context overflow) keep
@@ -364,6 +364,14 @@ before the first assistant-text delta; after partial text, a failure is
 terminal and the displayed partial text is retained rather than reset.
 `ViewEvent` projects any event to a flat JSON shape with a stable `kind`
 discriminator for an SSE or structured-log consumer.
+
+`ResponseCompleted.Latency` measures the successful model attempt at clock
+precision. `ResponseCompleted.FirstTokenLatency` matches the recorded whole
+milliseconds, with zero when no timing is available. `Result`, including in
+`RunFinished`, keeps both timings from the last recorded model response in the
+current run, or zero if there was none. History reconstructs both timings from
+the [log](session.md#7-session-log) on one assistant item per response, even
+when the response has no text.
 
 `agent.History(events)` reconstructs a capped, display-only transcript from the
 log: run headers with effective model/dialect and terminal status, user

@@ -259,7 +259,7 @@ func (a *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	body, err := a.transport.post(ctx, payload)
+	body, started, err := a.transport.post(ctx, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -267,6 +267,7 @@ func (a *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 	a.rememberContinuation(completion.Response, completion.continuation)
 	return completion.Response, nil
 }
@@ -281,7 +282,7 @@ func (a *Gemini) CompleteStream(ctx context.Context, req Request, stream StreamH
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := a.transport.postStreamAt(streamCtx, cancel, a.streamURL, payload)
+	resp, started, err := a.transport.postStreamAt(streamCtx, cancel, a.streamURL, payload)
 	if err != nil {
 		return Response{}, err
 	}
@@ -294,16 +295,19 @@ func (a *Gemini) CompleteStream(ctx context.Context, req Request, stream StreamH
 		if err != nil {
 			return Response{}, err
 		}
+		completion.Response.FirstTokenLatency = bufferedFirstTokenLatency(started, completion.Response)
 		a.rememberContinuation(completion.Response, completion.continuation)
 		return completion.Response, nil
 	}
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	completion, err := consumeGeminiStream(resp.Body, stream, a.transport.token, a.transport.loopGuard)
+	timer := firstTokenTimer{started: started}
+	completion, err := consumeGeminiStream(resp.Body, stream, a.transport.token, a.transport.loopGuard, &timer)
 	if err != nil {
 		return Response{}, err
 	}
+	completion.Response.FirstTokenLatency = timer.latency()
 	a.rememberContinuation(completion.Response, completion.continuation)
 	return completion.Response, nil
 }
@@ -728,7 +732,7 @@ func geminiProviderError(providerErr *geminiError, token string) error {
 	return &ProtocolError{Err: errors.New(detail)}
 }
 
-func consumeGeminiStream(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool) (geminiCompletion, error) {
+func consumeGeminiStream(r io.Reader, stream StreamHandler, token string, loopGuardEnabled bool, timer *firstTokenTimer) (geminiCompletion, error) {
 	dec := newSSEDecoder(r)
 	state := geminiState{seenIDs: make(map[string]struct{})}
 	var (
@@ -783,6 +787,9 @@ func consumeGeminiStream(r io.Reader, stream StreamHandler, token string, loopGu
 			switch {
 			case part.Thought:
 				state.hasContinuation = true
+				if part.Text != "" {
+					timer.mark()
+				}
 				if delta := acceptReasoning(state.reasoning.Len(), part.Text); delta != "" {
 					state.reasoning.WriteString(delta)
 					if err := stream.reasoning(delta); err != nil {
@@ -799,6 +806,8 @@ func consumeGeminiStream(r io.Reader, stream StreamHandler, token string, loopGu
 				if err != nil {
 					return fail(err)
 				}
+				// Gemini delivers function calls with their arguments as whole parts.
+				timer.mark()
 				if state.text.Len()+argBytes+len(call.name)+len(call.args) > MaxCanonicalResponse {
 					return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 				}
@@ -811,6 +820,7 @@ func consumeGeminiStream(r io.Reader, stream StreamHandler, token string, loopGu
 				}
 			case part.Text != "" || part.ThoughtSignature != "":
 				if part.Text != "" {
+					timer.mark()
 					if state.text.Len()+argBytes+len(part.Text) > MaxCanonicalResponse {
 						return fail(&ProtocolError{Err: fmt.Errorf("assembled response exceeds %d bytes", MaxCanonicalResponse)})
 					}

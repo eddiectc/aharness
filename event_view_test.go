@@ -86,10 +86,12 @@ func TestViewEventStableShape(t *testing.T) {
 		EventMeta: meta,
 		RunID:     "run",
 		Result: aharness.Result{
-			Status:   aharness.StopInternalError,
-			Err:      errors.New("boom"),
-			RunUsage: aharness.Usage{InputTokens: 2, OutputTokens: 1},
-			Reason:   "failed",
+			Status:            aharness.StopInternalError,
+			Err:               errors.New("boom"),
+			RunUsage:          aharness.Usage{InputTokens: 2, OutputTokens: 1},
+			Reason:            "failed",
+			Latency:           37 * time.Millisecond,
+			FirstTokenLatency: 11 * time.Millisecond,
 		},
 	})
 	data, err = json.Marshal(finished)
@@ -109,6 +111,9 @@ func TestViewEventStableShape(t *testing.T) {
 	}
 	if _, exists := result["Err"]; exists {
 		t.Fatalf("result leaked the Go error field: %s", data)
+	}
+	if result["latency"] != float64(37*time.Millisecond) || result["first_token_latency"] != float64(11*time.Millisecond) {
+		t.Errorf("result JSON timings = %v/%v, want 37000000/11000000 nanoseconds", result["latency"], result["first_token_latency"])
 	}
 	usage, ok := result["run_usage"].(map[string]any)
 	if !ok || usage["input_tokens"] != float64(2) || usage["output_tokens"] != float64(1) {
