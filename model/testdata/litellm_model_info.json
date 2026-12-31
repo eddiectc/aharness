@@ -1,0 +1,55 @@
+{
+  "data": [
+    {
+      "model_name": "fast/chat:free",
+      "litellm_params": {
+        "model": "openai/upstream-chat",
+        "api_base": "https://upstream.example/ignored",
+        "api_key": "masked-upstream-credential"
+      },
+      "model_info": {
+        "id": "deployment-1",
+        "mode": "chat",
+        "max_input_tokens": 112000,
+        "max_output_tokens": 16000,
+        "supports_function_calling": true,
+        "supports_vision": true,
+        "supports_none_reasoning_effort": true,
+        "supports_reasoning": true,
+        "reasoning_effort_levels": ["high", "default", " low ", "high", "BAD"],
+        "input_cost_per_token": 0,
+        "output_cost_per_token": 0,
+        "aharness": {
+          "name": "Fast Chat",
+          "dialect": "openai-chat",
+          "base_url": "https://gateway.example/v1",
+          "context_window": 128000
+        }
+      }
+    },
+    {
+      "model_name": "thinking",
+      "litellm_params": {"model": "anthropic/upstream-reasoner"},
+      "model_info": {
+        "id": "deployment-2",
+        "max_input_tokens": "200000",
+        "max_output_tokens": "32000",
+        "supports_function_calling": true,
+        "supports_reasoning": true,
+        "supported_modalities": ["text", "image"],
+        "supports_low_reasoning_effort": true,
+        "supports_max_reasoning_effort": true,
+        "input_cost_per_token": 0.00000125,
+        "output_cost_per_token": 0.000005,
+        "cache_read_input_token_cost": 0.000000125,
+        "cache_creation_input_token_cost": 0.0000015625,
+        "aharness": {
+          "dialect": "anthropic",
+          "base_url": "https://gateway.example/native/v1",
+          "text_output": true,
+          "status": "deprecated"
+        }
+      }
+    }
+  ]
+}

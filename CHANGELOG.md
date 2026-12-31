@@ -10,6 +10,10 @@ changes are called out under **Changed** and **Removed**.
 
 ### Added
 
+- `model.NewLiteLLMModelInfoSource` loads configured models, capabilities, and
+  mapped token prices from LiteLLM `/model/info` without a separate seed
+  ([#115](https://github.com/eddiectc/aharness/issues/115)).
+
 - Native Anthropic Messages adapter (`model.Anthropic`, `model.NewAnthropic`,
   facade `OpenAIModel` with `DialectAnthropic`) speaking
   `POST <base>/messages` with top-level `system`, block messages, `input_schema`

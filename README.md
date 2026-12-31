@@ -121,7 +121,8 @@ surface, field-level rules, and compatibility rules are in
   Gemini generateContent, or Anthropic Messages adapter for an explicit
   endpoint, including a Gemini model resource base URL and explicit overrides;
   `DiscoverModel` and `ListModels` resolve models and limits from the
-  [models.dev](https://models.dev) catalog, and
+  [models.dev](https://models.dev) catalog. Component hosts can use the
+  [LiteLLM catalog source](docs/architecture/catalog.md) for gateway metadata.
   `CustomModel` wraps any `Model`; implement the optional `StreamingModel` to
   emit deltas. `Config.UserAgent`, `OpenAIModelOptions.UserAgent`, and
   `CatalogConfig.UserAgent` are required when that caller runs: the SDK sends

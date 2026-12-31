@@ -90,7 +90,7 @@ func NewModelsDevSource(opts CatalogOptions) (*ModelsDevSource, error) {
 // request and conditionally refreshing a stale one. A failed implicit refresh
 // falls back to a valid stale cache with a warning.
 func (s *ModelsDevSource) Load(ctx context.Context, provider string) (Catalog, error) {
-	if err := s.validateProvider(provider); err != nil {
+	if err := validateCatalogProvider(provider); err != nil {
 		return Catalog{}, err
 	}
 	cached, ok := s.readCache(provider)
@@ -103,7 +103,7 @@ func (s *ModelsDevSource) Load(ctx context.Context, provider string) (Catalog, e
 // Revalidate bypasses the cache TTL while keeping the conditional request and
 // the stale-cache fallback.
 func (s *ModelsDevSource) Revalidate(ctx context.Context, provider string) (Catalog, error) {
-	if err := s.validateProvider(provider); err != nil {
+	if err := validateCatalogProvider(provider); err != nil {
 		return Catalog{}, err
 	}
 	cached, ok := s.readCache(provider)
@@ -115,7 +115,7 @@ func (s *ModelsDevSource) Revalidate(ctx context.Context, provider string) (Cata
 // catalog with a warning and a nil error; only a fetch or decode failure is a
 // Refresh error.
 func (s *ModelsDevSource) Refresh(ctx context.Context, provider string) (Catalog, error) {
-	if err := s.validateProvider(provider); err != nil {
+	if err := validateCatalogProvider(provider); err != nil {
 		return Catalog{}, err
 	}
 	fetched, err := s.fetch(ctx, provider, "")
@@ -245,19 +245,6 @@ func (s *ModelsDevSource) decodeCatalog(provider string, fetched catalogFetch) (
 	catalog.ETag = fetched.etag
 	catalog.FetchedAt = s.now().UTC()
 	return catalog, nil
-}
-
-func (s *ModelsDevSource) validateProvider(provider string) error {
-	if provider == "" {
-		return fmt.Errorf("invalid catalog provider %q: must match [a-z0-9-]+", provider)
-	}
-	for _, r := range provider {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
-			continue
-		}
-		return fmt.Errorf("invalid catalog provider %q: must match [a-z0-9-]+", provider)
-	}
-	return nil
 }
 
 func (s *ModelsDevSource) cachePath(provider string) string {
