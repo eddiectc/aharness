@@ -197,6 +197,7 @@ func (h *Host) runConfig(run RunSpec, display func(agent.DisplayEvent) error, st
 		Limits:         limits,
 		SessionTimeout: timeout,
 		ModelTimeout:   modelTimeout,
+		ModelRetry:     h.spec.ModelRetry,
 		LogRequests:    h.spec.LogRequests,
 		RequireUsage:   h.spec.RequireUsage,
 		Pricing:        pricing,

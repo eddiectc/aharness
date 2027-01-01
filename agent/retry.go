@@ -5,6 +5,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"time"
 
@@ -12,14 +13,23 @@ import (
 	"github.com/eddiectc/aharness/session"
 )
 
-// Retry policy constants. The transport attempt budget is the initial call
-// plus four retries.
 const (
-	maxModelAttempts = 5
-	retryBaseDelay   = time.Second
-	retryMaxDelay    = 30 * time.Second
-	maxRetryAfter    = 60 * time.Second
+	defaultModelRetries   = 4
+	defaultRetryBaseDelay = time.Second
+	retryMaxDelay         = 30 * time.Second
+	maxRetryAfter         = 60 * time.Second
 )
+
+// ModelRetryPolicy sets the transport retry budget and exponential backoff.
+// Nonpositive fields keep their SDK defaults for direct runner callers.
+type ModelRetryPolicy struct {
+	// MaxRetries counts retries after the initial attempt (default 4).
+	// The total number of attempts is capped at math.MaxInt.
+	MaxRetries int
+	// BaseDelay is the first backoff before jitter (default 1s). It doubles
+	// for later retries up to 30s before jitter. Retry-After takes precedence.
+	BaseDelay time.Duration
+}
 
 // Retry classes recorded in model_retry events.
 const (
@@ -55,8 +65,12 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 		return completion{}, fmt.Errorf("%w: %w", errEventStore, err)
 	}
 
-	var lastErr error
-	for attempt := 1; attempt <= maxModelAttempts; attempt++ {
+	maxRetries := r.cfg.ModelRetry.MaxRetries
+	if maxRetries <= 0 {
+		maxRetries = defaultModelRetries
+	}
+	maxAttempts := min(maxRetries, math.MaxInt-1) + 1
+	for attempt := 1; ; attempt++ {
 		if err := r.emit(ModelStarted{Turn: turn, Attempt: attempt}); err != nil {
 			return completion{}, err
 		}
@@ -84,9 +98,8 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 		if !retryableError(err) {
 			return completion{}, err
 		}
-		lastErr = err
-		if attempt == maxModelAttempts {
-			break
+		if attempt == maxAttempts {
+			return completion{}, err
 		}
 
 		class, status := retryErrorClass(err)
@@ -116,7 +129,6 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 			return completion{}, err
 		}
 	}
-	return completion{}, lastErr
 }
 
 // callModelOnce performs one model call without consuming or replenishing the
@@ -218,9 +230,13 @@ func (r *Runner) retryDelay(attempt int, err error) time.Duration {
 		delay := min(httpErr.RetryAfter, maxRetryAfter)
 		return delay
 	}
-	delay := retryBaseDelay << (attempt - 1)
-	if delay <= 0 || delay > retryMaxDelay {
-		delay = retryMaxDelay
+	base := r.cfg.ModelRetry.BaseDelay
+	if base <= 0 {
+		base = defaultRetryBaseDelay
+	}
+	delay := min(base, retryMaxDelay)
+	for i := 1; i < attempt && delay < retryMaxDelay; i++ {
+		delay = min(2*delay, retryMaxDelay)
 	}
 	if r.jitter != nil {
 		delay = r.jitter(delay)

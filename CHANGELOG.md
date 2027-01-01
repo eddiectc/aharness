@@ -8,6 +8,11 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `Config.ModelRetry` lets hosts set the transport retry count and base delay
+  for root and delegated model calls.
+
 ## [v0.19.1] - 2026-12-31
 
 ### Security

@@ -5,7 +5,7 @@ normative for §8 and §9.
 
 | Failure | Policy |
 |---|---|
-| HTTP 429, 5xx, connection reset before response | Retry up to 5 attempts total (the initial call plus up to 4 retries) with exponential backoff plus jitter; honor `Retry-After` (seconds or HTTP-date) up to 60 seconds. Each failed transport attempt that will be retried appends `model_retry` before the backoff sleep. Backoff sleeps are context-aware. Before each retry, check the operation and run contexts; a canceled run is not retried. When attempts are exhausted, append `error` and stop with `provider_error`. |
+| HTTP 429, 5xx, connection reset before response | Retry within the configured attempt budget with exponential backoff plus jitter; honor `Retry-After` (seconds or HTTP-date) instead of backoff, up to its [cap](../limits.md). Each failed transport attempt that will be retried appends `model_retry` before the backoff sleep. Backoff sleeps are context-aware. Before each retry, check the operation and run contexts; a canceled run is not retried. When attempts are exhausted, append `error` and stop with `provider_error`. |
 | HTTP 4xx other than 429, auth failure, invalid request | No retry. Append `error`, end with `provider_error`. |
 | Malformed or schema-invalid provider JSON (including duplicate object names or invalid UTF-8) | Append `error`; stop with `protocol_error`. Do not retry. |
 | Stream failure before the first display delta | Retry within the normal transport attempt budget. No output has been written. |
@@ -51,8 +51,8 @@ The complete reference for caps, limits, and timeouts is
 requires updating that reference and the code constant.
 
 SDK-owned values include: the per-call context budget and safety margin, the
-retained-turn and compaction policy, the provider transport attempt/backoff and
-`Retry-After` cap, the response/SSE/stream caps, debug and event payload caps,
+retained-turn and compaction policy, the provider transport retry defaults,
+backoff cap, `Retry-After` cap, the response/SSE/stream caps, debug and event payload caps,
 the session line cap, file/command tool output caps, web search/fetch caps, and
 delegation report caps. The host owns its CLI/TUI input caps, display caps, and
 protocol caps; acode documents those separately.

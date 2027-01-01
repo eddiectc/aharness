@@ -42,6 +42,12 @@ func Open(ctx context.Context, spec Spec) (*Host, error) {
 	if spec.ToolOptions.MaxTaskBytes < 0 {
 		return nil, configError("ToolOptions.MaxTaskBytes", "must not be negative")
 	}
+	if spec.ModelRetry.MaxRetries < 0 {
+		return nil, configError("ModelRetry.MaxRetries", "must not be negative")
+	}
+	if spec.ModelRetry.BaseDelay < 0 {
+		return nil, configError("ModelRetry.BaseDelay", "must not be negative")
+	}
 	spec.Identity = strings.TrimSpace(spec.Identity)
 	if spec.Identity == "" {
 		spec.Identity = "aharness"

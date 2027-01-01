@@ -76,6 +76,9 @@ type Config struct {
 	RunTimeout time.Duration
 	// ModelTimeout bounds one model attempt. 0 means no harness deadline.
 	ModelTimeout time.Duration
+	// ModelRetry controls transport retries for root and delegated model calls.
+	// It is not recorded or inherited on Resume or Fork.
+	ModelRetry ModelRetryPolicy
 
 	// ThinkingEffort is the reasoning effort. nil inherits the provider or
 	// session default; a pointer to "" clears it; a non-empty value sets it.
@@ -112,6 +115,17 @@ type Config struct {
 	LogModelRequests bool
 	// Logger receives operational logs. Nil discards them.
 	Logger *slog.Logger
+}
+
+// ModelRetryPolicy sets the transport retry budget and exponential backoff.
+// A zero field keeps its SDK default. Negative values are invalid.
+type ModelRetryPolicy struct {
+	// MaxRetries counts retries after the initial attempt (default 4).
+	// The total number of attempts is capped at math.MaxInt.
+	MaxRetries int
+	// BaseDelay is the first backoff before jitter (default 1s). It doubles
+	// for later retries up to 30s before jitter. Retry-After takes precedence.
+	BaseDelay time.Duration
 }
 
 // Agent is one durable session and the loop that advances it.
@@ -238,6 +252,7 @@ func openAgent(ctx context.Context, cfg Config, mode engine.Mode, sessionID stri
 		MaxTotalTokens:  cfg.MaxTotalTokens,
 		RunTimeout:      cfg.RunTimeout,
 		ModelTimeout:    cfg.ModelTimeout,
+		ModelRetry:      agent.ModelRetryPolicy(cfg.ModelRetry),
 		RequireUsage:    cfg.RequireUsage,
 		LogRequests:     cfg.LogModelRequests,
 		Version:         Version(),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -126,8 +127,9 @@ func TestRunProtocolErrorNoRetry(t *testing.T) {
 func TestRunTransportRetriesExhausted(t *testing.T) {
 	synctestTest(t, func(t *testing.T) {
 		cfg := testConfig()
+		const wantAttempts = 5
 		var steps []scriptStep
-		for range maxModelAttempts {
+		for range wantAttempts {
 			steps = append(steps, scriptStep{err: &model.TransportError{Err: errors.New("connection reset")}})
 		}
 		comp := &fakeCompleter{steps: steps}
@@ -147,12 +149,12 @@ func TestRunTransportRetriesExhausted(t *testing.T) {
 		if got.err == nil {
 			t.Fatal("Run error = nil, want provider error")
 		}
-		if comp.calls != maxModelAttempts {
-			t.Fatalf("model calls = %d, want %d", comp.calls, maxModelAttempts)
+		if comp.calls != wantAttempts {
+			t.Fatalf("model calls = %d, want %d", comp.calls, wantAttempts)
 		}
 		retries := eventsByType(store, session.TypeModelRetry)
-		if len(retries) != maxModelAttempts-1 {
-			t.Fatalf("model_retry events = %d, want %d", len(retries), maxModelAttempts-1)
+		if len(retries) != wantAttempts-1 {
+			t.Fatalf("model_retry events = %d, want %d", len(retries), wantAttempts-1)
 		}
 		wantDelays := []int64{1000, 2000, 4000, 8000}
 		for i, ev := range retries {
@@ -255,25 +257,28 @@ func TestRunCancelDuringRetryBackoffMapsInterrupted(t *testing.T) {
 }
 
 func TestRetryDelay(t *testing.T) {
-	cfg := testConfig()
-	runner := newRunner(cfg, &fakeCompleter{}, &fakeToolset{}, &fakeStore{})
-	runner.jitter = func(d time.Duration) time.Duration { return d }
-
+	transport := &model.TransportError{Err: errors.New("connection reset")}
 	tests := []struct {
 		name    string
+		base    time.Duration
 		attempt int
 		err     error
 		want    time.Duration
 	}{
-		{name: "retry after", attempt: 1, err: &model.HTTPError{RetryAfter: 2 * time.Second}, want: 2 * time.Second},
-		{name: "retry after zero", attempt: 1, err: &model.HTTPError{RetryAfterSet: true}, want: 0},
-		{name: "retry after capped", attempt: 1, err: &model.HTTPError{RetryAfter: 10 * time.Minute}, want: 60 * time.Second},
-		{name: "transport attempt one", attempt: 1, err: &model.TransportError{Err: errors.New("x")}, want: time.Second},
-		{name: "transport attempt four", attempt: 4, err: &model.TransportError{Err: errors.New("x")}, want: 8 * time.Second},
-		{name: "max delay", attempt: 10, err: &model.TransportError{Err: errors.New("x")}, want: 30 * time.Second},
+		{name: "retry after overrides base", base: 3 * time.Second, attempt: 1, err: &model.HTTPError{RetryAfter: 2 * time.Second}, want: 2 * time.Second},
+		{name: "retry after zero", base: 3 * time.Second, attempt: 1, err: &model.HTTPError{RetryAfterSet: true}, want: 0},
+		{name: "retry after capped", base: 3 * time.Second, attempt: 1, err: &model.HTTPError{RetryAfter: 10 * time.Minute}, want: 60 * time.Second},
+		{name: "default capped before jitter", attempt: 10, err: &model.HTTPError{StatusCode: 503}, want: 37500 * time.Millisecond},
+		{name: "large base capped before jitter", base: math.MaxInt64, attempt: 1, err: transport, want: 37500 * time.Millisecond},
+		{name: "small base doubles", base: time.Nanosecond, attempt: 32, err: transport, want: (1<<31)*time.Nanosecond + (1<<29)*time.Nanosecond},
+		{name: "large attempt saturates", base: time.Nanosecond, attempt: math.MaxInt, err: transport, want: 37500 * time.Millisecond},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.ModelRetry.BaseDelay = tt.base
+			runner := newRunner(cfg, &fakeCompleter{}, &fakeToolset{}, &fakeStore{})
+			runner.jitter = func(d time.Duration) time.Duration { return d + d/4 }
 			if got := runner.retryDelay(tt.attempt, tt.err); got != tt.want {
 				t.Fatalf("retryDelay(%d) = %v, want %v", tt.attempt, got, tt.want)
 			}

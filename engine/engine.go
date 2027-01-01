@@ -136,10 +136,12 @@ type Spec struct {
 	MaxTotalTokens  int
 	RunTimeout      time.Duration
 	ModelTimeout    time.Duration
-	RequireUsage    bool
-	LogRequests     bool
-	Version         string
-	Logger          *slog.Logger
+	// ModelRetry configures root and child model retries. Fields must not be negative.
+	ModelRetry   agent.ModelRetryPolicy
+	RequireUsage bool
+	LogRequests  bool
+	Version      string
+	Logger       *slog.Logger
 }
 
 // RunSpec carries the per-run overrides that do not rewrite the session.

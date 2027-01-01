@@ -79,7 +79,7 @@ comment on a field narrows these rules but never widens them.
 
 | Group | Types and fields |
 |---|---|
-| Construction | `Config`: `Workspace`, `StateDir`, `Model`, `AgentName`, `UserAgent`, `Identity`, `PromptTag`, `Tools`, `Limits`, `MaxTurns`, `MaxTotalTokens`, `RunTimeout`, `ModelTimeout`, `ThinkingEffort`, `Instructions`, `SystemPrompt`, `Authorize`, `RequireUsage`, `LogModelRequests`, `Logger` |
+| Construction | `Config`: `Workspace`, `StateDir`, `Model`, `AgentName`, `UserAgent`, `Identity`, `PromptTag`, `Tools`, `Limits`, `MaxTurns`, `MaxTotalTokens`, `RunTimeout`, `ModelTimeout`, `ModelRetry` (`ModelRetryPolicy`: `MaxRetries`, `BaseDelay`), `ThinkingEffort`, `Instructions`, `SystemPrompt`, `Authorize`, `RequireUsage`, `LogModelRequests`, `Logger` |
 | Lifecycle | `Agent`: `ID`, `SessionPath`, `Workspace`, `State`, `Transcript`, `Run`, `Start`, `Close`; `RunOptions`: `Model`, `ThinkingEffort`, `MaxTurns`, `MaxTotalTokens`, `Timeout`, `OnEvent`; `Run`: `Events`, `Interrupt`, `Cancel`, `Steer`, `SteerChild`, `Done`, `Result`, `Close` |
 | Outcome | `Result`: `Status`, `Session`, `Err`, `FinalText`, `RunTurns`, `RunUsage`, `CumulativeTurns`, `CumulativeUsage`, `ContextTokens`, `RunCostMicroUSD`, `CostMicroUSD`, `RunCostComplete`, `CostComplete`, `SubagentTurns`, `SubagentUsage`, `SubagentCostMicroUSD`, `SubagentCostComplete`, `Children`, `Reason`, `Duration`, `Latency`, `FirstTokenLatency`; `ChildOutcome`: `Agent`, `Session`, `CallID`, `Intent`, `Status`, `Turns`, `ContextTokens`, `Usage`, `CostMicroUSD`, `CostComplete`, `Error`; `StopReason` helpers `Failure`, `Label` |
 | Session state | `State`: `ID`, `Workspace`, `StateDir`, `Model`, `AgentName`, `SystemPrompt`, `AppendedPrompt`, `PromptCapped`, `PromptTag`, `Tools`, `RootTools`, `CustomTools`, `ConcurrencySafe`, `ContractOverride`, `Limits`, `Turns`, `Usage`, `ContextTokens`, `SubagentTurns`, `SubagentUsage`, `SubagentCostMicroUSD`, `SubagentCostComplete`, `CostMicroUSD`, `CostComplete`, `ThinkingEffort`, `LastRunStatus`, `Pending`, `Parent`, `CreatedAt`, `UpdatedAt`, `TotalUsage`; `SessionInfo`: `ID`, `Workspace`, `Model`, `FirstMessage`, `CreatedAt`, `UpdatedAt`, `Turns`, `Status`, `Parent`; `Limits`: `MaxContextTokens`, `MaxOutputTokens`, `SafetyMargin`, `MaxInputTokens`, `CompactionTarget`; `PendingCall`: `CallID`, `Name`, `Turn`; `ParentRef`: `Session`, `Seq`, `CallID`; `ContractOverride`: `ParentSession`, `Prompt`, `Tools`; `TranscriptItem`: the same fields as `agent.HistoryItem` with `TranscriptKind`, `NoticeKind`, `StopReason`, and the public `Usage`; `Transcript(ctx, stateDir, sessionID) ([]TranscriptItem, error)` |
@@ -100,6 +100,10 @@ Behavioral rules that the field lists do not show:
   for every construction; `Config.AgentName` is recorded and inherited. `MaxTurns` and `MaxTotalTokens`
   are cumulative across the agent's runs and are not inherited from the log;
   `RunTimeout` bounds one run and `ModelTimeout` one model attempt.
+  `ModelRetry` overrides the [transport retry defaults](../limits.md) for root,
+  fresh child, and continued child model calls. Each zero field keeps its own
+  default; a negative field is a `ConfigError`. The policy is not recorded, so
+  `Resume` and `Fork` use the policy supplied on construction.
   `ThinkingEffort` uses nil to inherit, `""` to clear, and a value to set.
   `Config.Identity` defaults to `aharness` when empty or whitespace, is limited
   to 64 bytes of valid UTF-8 with no control characters, and is not recorded, so
