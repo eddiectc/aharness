@@ -71,9 +71,10 @@ func main() {
 		log.Fatal(err)
 	}
 	ag, err := aharness.New(context.Background(), aharness.Config{
-		Workspace: "/repo",
-		StateDir:  filepath.Join(home, ".aharness"),
-		UserAgent: "my-product/1.0.0",
+		Workspace:  "/repo",
+		StateDir:   filepath.Join(home, ".aharness"),
+		UserAgent:  "my-product/1.0.0",
+		ModelRetry: aharness.ModelRetryPolicy{MaxRetries: 2},
 		Model: aharness.CustomModel(aharness.ModelSpec{
 			ID:            "my-model",
 			Provider:      "my-provider",
@@ -132,7 +133,8 @@ surface, field-level rules, and compatibility rules are in
   [architecture §2](docs/architecture/provider.md).
 - **Budgets and prompt.** `Config.MaxTurns` and `MaxTotalTokens` bound the
   agent's cumulative turn and token usage; `RunTimeout` and `ModelTimeout`
-  bound one run and one model attempt, and a zero value is unlimited.
+  bound one run and one model attempt (zero means no deadline). `ModelRetry`
+  sets the retry count and base delay for root and delegated model calls.
   `Config.Limits` caps one model call, and an unset output budget omits
   `max_tokens`/`max_output_tokens` (except Anthropic Messages, which sends its
   required 8192-token default) so the model's advertised ceiling is never

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eddiectc/aharness/model"
 	"github.com/eddiectc/aharness/session"
@@ -194,6 +196,39 @@ Changed body.
 			t.Fatalf("continuation offered %q", schema.Name)
 		}
 	}
+}
+
+func TestSpawnerContinuationAppliesCurrentRetryPolicy(t *testing.T) {
+	synctestTest(t, func(t *testing.T) {
+		f := newSpawnFixture(t, testConfig())
+		usage := model.Usage{InputTokens: 1, OutputTokens: 1}
+		f.completer.steps = []scriptStep{completedStep("first", usage)}
+		first := onlyReport(t, f.spawn(t, tools.Call{ID: "call-1"},
+			tools.SubagentSpec{Agent: "explore", Task: "one"}))
+		if first.Status != tools.SubagentCompleted {
+			t.Fatalf("initial child = %+v, want completed", first)
+		}
+
+		f.spawner.opts.Config.ModelRetry = ModelRetryPolicy{MaxRetries: 5, BaseDelay: time.Millisecond}
+		for range 5 {
+			f.completer.steps = append(f.completer.steps, scriptStep{err: &model.TransportError{Err: errors.New("connection reset")}})
+		}
+		f.completer.steps = append(f.completer.steps, completedStep("recovered", usage))
+		second := onlyReport(t, f.spawn(t, tools.Call{ID: "call-2"},
+			tools.SubagentSpec{Task: "two", Session: first.Session}))
+		if second.Status != tools.SubagentCompleted || second.Text != "recovered" {
+			t.Fatalf("continuation = %+v, want completed with recovered text", second)
+		}
+		for _, ev := range f.readLog(t, first.Session) {
+			if ev.Type == session.TypeModelRetry {
+				if data := decodePayload[modelRetryData](t, ev); data.DelayMS != 1 {
+					t.Fatalf("first retry = %+v, want 1ms delay", data)
+				}
+				return
+			}
+		}
+		t.Fatal("no model_retry event")
+	})
 }
 
 func TestSpawnerCarriesAppendedPromptToChildren(t *testing.T) {

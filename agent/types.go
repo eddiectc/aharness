@@ -145,7 +145,9 @@ type Config struct {
 	SessionTimeout time.Duration
 	// ModelTimeout bounds one model attempt; 0 means no harness deadline.
 	ModelTimeout time.Duration
-	LogRequests  bool
+	// ModelRetry controls transport retries. It is not recorded in the log.
+	ModelRetry  ModelRetryPolicy
+	LogRequests bool
 	// RequireUsage makes a completed model response without provider usage a
 	// protocol error before any tool executes.
 	RequireUsage bool

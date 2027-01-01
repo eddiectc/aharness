@@ -477,6 +477,7 @@ func TestRunnerRetriesOnlyBeforeFirstDelta(t *testing.T) {
 
 func TestRunnerNoRetryAfterReasoningOnlyOutput(t *testing.T) {
 	cfg := testConfig()
+	cfg.ModelRetry = ModelRetryPolicy{MaxRetries: 6, BaseDelay: time.Millisecond}
 	cfg.Stream = true
 	var reasoning strings.Builder
 	cfg.Display = func(ev DisplayEvent) error {
