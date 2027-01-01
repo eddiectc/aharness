@@ -8,10 +8,18 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.20.0] - 2027-01-01
+
 ### Added
 
 - `Config.ModelRetry` lets hosts set the transport retry count and base delay
   for root and delegated model calls.
+
+### Notes
+
+- The OpenCode Go smoke recorded one retry after an injected HTTP 503, but
+  the live request returned HTTP 401. Successful live completion after a
+  retry remains unverified.
 
 ## [v0.19.1] - 2026-12-31
 
@@ -1243,7 +1251,8 @@ no binary, CLI, or TUI, and `go.mod` is unchanged by the release.
 - Real-provider smokes remain a release prerequisite for a stable release; the
   automated suite runs against fake providers.
 
-[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.20.0...HEAD
+[v0.20.0]: https://github.com/eddiectc/aharness/compare/v0.19.1...v0.20.0
 [v0.19.1]: https://github.com/eddiectc/aharness/compare/v0.19.0...v0.19.1
 [v0.19.0]: https://github.com/eddiectc/aharness/compare/v0.18.1...v0.19.0
 [v0.9.0]: https://github.com/eddiectc/aharness/compare/v0.8.0...v0.9.0
