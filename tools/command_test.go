@@ -6,12 +6,15 @@ import (
 	"context"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 )
@@ -23,6 +26,196 @@ func newCommandRegistry(t *testing.T) (r *Registry, dir, home, tmp string) {
 	tmp = t.TempDir()
 	t.Setenv("HOME", home)
 	return NewRegistry(ws, Options{TmpDir: tmp}), dir, home, tmp
+}
+
+type commandRewriterFunc func(context.Context, string, string) (CommandRewrite, error)
+
+func (commandRewriterFunc) Available(context.Context) error { return nil }
+
+func (f commandRewriterFunc) Rewrite(ctx context.Context, command, cwd string) (CommandRewrite, error) {
+	return f(ctx, command, cwd)
+}
+
+func TestRunCommandRewriterPreservesExecutionContract(t *testing.T) {
+	ws, dir := newTestWorkspace(t)
+	cwd := filepath.Join(dir, "sub")
+	if err := os.Mkdir(cwd, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	work, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("HOST_ONLY", "not for the child")
+	const original = "printf original"
+	r := NewRegistry(ws, Options{
+		WorkDir: work,
+		TmpDir:  tmp,
+		CommandRewriter: commandRewriterFunc(func(_ context.Context, command, dir string) (CommandRewrite, error) {
+			if command != original || dir != cwd {
+				t.Errorf("rewrite input = (%q, %q), want (%q, %q)", command, dir, original, cwd)
+			}
+			return CommandRewrite{Rewritten: true, Command: fmt.Sprintf(`
+				pwd
+				printf 'TMPDIR=%%s HOST_ONLY=%%s\n' "$TMPDIR" "${HOST_ONLY-unset}"
+				if read -r line; then exit 1; fi
+				printf '\377\n'
+				head -c %d /dev/zero | tr '\000' 'x'
+				exit 9`, commandOutputCap+1)}, nil
+		}),
+	})
+	res := executeArgs(t, r, "run_command", map[string]any{"command": original, "cwd": "sub"})
+	if !res.OK || res.Code != CodeOK || res.ExitCode == nil || *res.ExitCode != 9 {
+		t.Fatalf("rewritten command = ok=%v code=%s exit=%v error=%q, want exit 9", res.OK, res.Code, res.ExitCode, res.Error)
+	}
+	if !res.Truncated || len(res.Output) > commandOutputCap || !utf8.ValidString(res.Output) {
+		t.Fatalf("truncated=%v bytes=%d valid UTF-8=%v", res.Truncated, len(res.Output), utf8.ValidString(res.Output))
+	}
+	for _, want := range []string{cwd + "\n", "TMPDIR=" + tmp + " HOST_ONLY=unset\n", "\uFFFD", "[truncated "} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("rewritten output missing %q", want)
+		}
+	}
+	var details struct {
+		Spilled bool   `json:"spilled"`
+		Path    string `json:"path"`
+		Rewrite string `json:"rewrite"`
+	}
+	if err := jsonv2.Unmarshal(res.Details, &details); err != nil {
+		t.Fatal(err)
+	}
+	if details.Rewrite != "applied" || !details.Spilled || filepath.Dir(details.Path) != filepath.Join(work, spillDirName) {
+		t.Errorf("details = %+v, want applied rewrite and spill under %q", details, work)
+	}
+}
+
+func TestRunCommandRewriterFallsBackWithoutLoggingErrors(t *testing.T) {
+	ws, _ := newTestWorkspace(t)
+	for _, tc := range []struct {
+		name, command, status string
+		rewritten             bool
+		err                   error
+	}{
+		{name: "error", command: "exit 1", rewritten: true, err: errors.New("private optimizer diagnostic"), status: "fallback"},
+		{name: "blank replacement", command: " \n", rewritten: true, status: "fallback"},
+		{name: "nul replacement", command: "echo \x00", rewritten: true, status: "fallback"},
+		{name: "declined replacement", command: "exit 1", status: "unchanged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRegistry(ws, Options{CommandRewriter: commandRewriterFunc(func(context.Context, string, string) (CommandRewrite, error) {
+				return CommandRewrite{Command: tc.command, Rewritten: tc.rewritten}, tc.err
+			})})
+			res := executeArgs(t, r, "run_command", map[string]any{"command": "printf original; exit 7"})
+			if !res.OK || res.Code != CodeOK || res.ExitCode == nil || *res.ExitCode != 7 || res.Output != "stdout:\noriginal\n" || res.Error != "" {
+				t.Fatalf("result = %+v, want original output and exit 7", res)
+			}
+			var details map[string]string
+			if err := jsonv2.Unmarshal(res.Details, &details); err != nil {
+				t.Fatal(err)
+			}
+			if len(details) != 1 || details["rewrite"] != tc.status {
+				t.Errorf("details = %v, want only rewrite status %q", details, tc.status)
+			}
+		})
+	}
+}
+
+func TestRunCommandRewriterSkipsInvalidCalls(t *testing.T) {
+	ws, _ := newTestWorkspace(t)
+	r := NewRegistry(ws, Options{CommandRewriter: commandRewriterFunc(func(context.Context, string, string) (CommandRewrite, error) {
+		t.Error("rewriter called before validation")
+		return CommandRewrite{}, nil
+	})})
+	for args, want := range map[string]Code{
+		`{"command":""}`:                     CodeInvalidArgs,
+		`{"command":"true","cwd":"missing"}`: CodeNotFound,
+	} {
+		if got := executeRaw(t, r, "run_command", args); got.Code != want {
+			t.Errorf("run_command(%s) = %s, want %s", args, got.Code, want)
+		}
+	}
+}
+
+func TestRunCommandRewriterSharesDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ws, _ := newTestWorkspace(t)
+		r := NewRegistry(ws, Options{CommandRewriter: commandRewriterFunc(func(ctx context.Context, _, _ string) (CommandRewrite, error) {
+			deadline, ok := ctx.Deadline()
+			if !ok || time.Until(deadline) != 50*time.Millisecond {
+				t.Fatalf("rewriter deadline = %v, want 50ms from now", deadline)
+			}
+			<-ctx.Done()
+			return CommandRewrite{Command: "printf replacement", Rewritten: true}, nil
+		})})
+		res := executeArgs(t, r, "run_command", map[string]any{"command": "printf should-not-run", "timeout_ms": 50})
+		if res.Code != CodeTimeout || !res.TimedOut || res.ExitCode != nil || res.Output != "" || len(res.Details) != 0 {
+			t.Errorf("result = %+v, want timeout before shell start", res)
+		}
+	})
+}
+
+// pendingDeadlineContext lets the test separate a deadline from its delivery.
+type pendingDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c *pendingDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestRunCommandRewriterDoesNotStartShellAfterElapsedDeadline(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		name := "replacement"
+		if failed {
+			name = "fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			ws, _ := newTestWorkspace(t)
+			parent := &pendingDeadlineContext{Context: t.Context(), deadline: time.Now().Add(time.Minute)}
+			r := NewRegistry(ws, Options{CommandRewriter: commandRewriterFunc(func(context.Context, string, string) (CommandRewrite, error) {
+				parent.deadline = time.Now().Add(-time.Second)
+				if failed {
+					return CommandRewrite{}, errors.New("optimizer unavailable")
+				}
+				return CommandRewrite{Command: "printf replacement", Rewritten: true}, nil
+			})})
+			res := r.Execute(parent, "run_command", []byte(`{"command":"printf original"}`))
+			if res.Code != CodeTimeout || !res.TimedOut || res.ExitCode != nil || res.Output != "" || len(res.Details) != 0 {
+				t.Errorf("result = %+v, want timeout before shell start", res)
+			}
+		})
+	}
+}
+
+func TestRunCommandRewriterFallsBackOnOversizedReplacement(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux's per-argument exec limit")
+	}
+	ws, _ := newTestWorkspace(t)
+	r := NewRegistry(ws, Options{CommandRewriter: commandRewriterFunc(func(context.Context, string, string) (CommandRewrite, error) {
+		return CommandRewrite{Command: strings.Repeat("x", 1<<20), Rewritten: true}, nil
+	})})
+	res := executeArgs(t, r, "run_command", map[string]any{"command": "printf original"})
+	var details map[string]string
+	if err := jsonv2.Unmarshal(res.Details, &details); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != CodeOK || res.Output != "stdout:\noriginal\n" || details["rewrite"] != "fallback" {
+		t.Errorf("result = %+v, want original output with fallback status", res)
+	}
+}
+
+func TestNewRegistryCheckedValidatesRewriter(t *testing.T) {
+	ws, _ := newTestWorkspace(t)
+	want := errors.New("optimizer unavailable")
+	unavailable := unavailableCommandRewriter{err: want}
+	if _, err := NewRegistryChecked(t.Context(), ws, Options{CommandRewriter: unavailable}); !errors.Is(err, want) {
+		t.Fatalf("NewRegistryChecked error = %v, want wrapped availability error", err)
+	}
+}
+
+type unavailableCommandRewriter struct{ err error }
+
+func (r unavailableCommandRewriter) Available(context.Context) error { return r.err }
+
+func (unavailableCommandRewriter) Rewrite(context.Context, string, string) (CommandRewrite, error) {
+	return CommandRewrite{}, nil
 }
 
 func TestRunCommandNonZeroExit(t *testing.T) {
@@ -91,29 +284,31 @@ func TestRunCommandSpawnFailure(t *testing.T) {
 }
 
 func TestRunCommandTimeoutKillsProcessGroup(t *testing.T) {
-	r, _, _, _ := newCommandRegistry(t)
-	start := time.Now()
-	res := executeArgs(t, r, "run_command", map[string]any{
-		"command":    "sleep 30 & wait",
-		"timeout_ms": 100,
-	})
-	elapsed := time.Since(start)
-	if res.OK {
-		t.Fatalf("run_command(timeout) OK = true, want timeout")
-	}
-	if res.Code != CodeTimeout {
-		t.Errorf("code = %s, want %s (error %q)", res.Code, CodeTimeout, res.Error)
-	}
-	if !res.TimedOut {
-		t.Errorf("TimedOut = false, want true")
-	}
-	// Without the process-group kill, the background sleep would hold the
-	// output pipes open until WaitDelay (5s).
-	if elapsed > 3*time.Second {
-		t.Errorf("timeout took %v; process group was probably not killed", elapsed)
-	}
-	if res.DurationMS > 3000 {
-		t.Errorf("DurationMS = %d, want < 3000", res.DurationMS)
+	const command = "sleep 30 & echo started; wait"
+	for _, tc := range []struct {
+		name, command string
+		rewriter      CommandRewriter
+	}{
+		{name: "original", command: command},
+		{name: "rewritten", command: "exit 1", rewriter: commandRewriterFunc(func(context.Context, string, string) (CommandRewrite, error) {
+			return CommandRewrite{Command: command, Rewritten: true}, nil
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws, _ := newTestWorkspace(t)
+			r := NewRegistry(ws, Options{CommandRewriter: tc.rewriter})
+			start := time.Now()
+			res := executeArgs(t, r, "run_command", map[string]any{
+				"command": tc.command, "timeout_ms": 250,
+			})
+			if res.OK || res.Code != CodeTimeout || !res.TimedOut || res.Output != "stdout:\nstarted\n" {
+				t.Fatalf("result = %+v, want timeout after command starts", res)
+			}
+			// Without the group kill, sleep would hold the pipes until WaitDelay.
+			if elapsed := time.Since(start); elapsed > 3*time.Second || res.DurationMS > 3000 {
+				t.Errorf("timeout took %v (reported %dms), want under 3s", elapsed, res.DurationMS)
+			}
+		})
 	}
 }
 

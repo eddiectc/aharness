@@ -281,3 +281,27 @@ argument stuck detection, and the guarantee that two `edit_file` calls in one
 response cannot race. `Tool.ConcurrencySafe` (public) is recorded per custom tool
 and only permits concurrent *delegated children*; it never changes in-run order.
 A batch custom tool is the supported way to parallelize inside one call.
+
+### run_command rewriting
+
+Component hosts may set `tools.Options.CommandRewriter`. The hook runs after
+argument and `cwd` validation and receives the original shell text and the
+resolved absolute `cwd`. It shares the command deadline, must honor cancellation,
+and must not execute the command. Use a trusted optimizer: authorization sees
+the original arguments, not the replacement.
+
+The SDK ignores the replacement unless `Rewritten` is true. It runs the original
+on a rewrite error, a blank or NUL-containing replacement, or an `E2BIG` error
+starting the replacement. A canceled or expired context prevents fallback
+execution. Once the shell starts, the SDK does not retry it. Execution and
+capture otherwise use the same path as an unrevised command.
+
+`details.rewrite` reports `applied`, `unchanged`, or `fallback` without the
+replacement text or optimizer error. A nil rewriter leaves the result unchanged.
+The optimizer identity is not recorded or checked on resume or fork. The host
+may supply, replace, or omit it for new calls; recorded results are not rerun.
+
+`engine.Open` checks readiness for `Spec.ToolOptions.CommandRewriter`. A host
+using a custom registry factory configures the rewriter there instead. Direct
+registry hosts can use `tools.NewRegistryChecked` to check readiness at
+construction; `tools.NewRegistry` does not call `Available`.

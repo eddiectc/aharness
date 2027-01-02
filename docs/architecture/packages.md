@@ -150,6 +150,7 @@ are calling instead of assuming the facade's shape:
 | Image generation provider | `ToolsConfig.ImageGeneration` (`ImageGenerationConfig`) | `engine.Spec.ToolOptions` ↔ `tools.Options` (`ImageGenerationURL`, `ImageGenerationKey`, `ImageGenerationModel`, `ImageGenerationTimeout`) |
 | 3D model generation provider | `ToolsConfig.ModelGeneration` (`ModelGenerationConfig`) | `engine.Spec.ToolOptions` ↔ `tools.Options` (`ModelGenerationURL`, `ModelGenerationKey`, `ModelGenerationModel`, `ModelGenerationTimeout`) |
 | Agent name | `Config.AgentName` | `engine.Spec.Agent` ↔ `agent.Config.Agent` |
+| Command rewriting | Not exposed | `engine.Spec.ToolOptions.CommandRewriter` ↔ `tools.Options.CommandRewriter`; see [run_command rewriting](tools.md#run_command-rewriting) |
 | Delegated task cap | `DelegationConfig.MaxTaskBytes` | `engine.Spec.ToolOptions.MaxTaskBytes` ↔ `tools.Options.MaxTaskBytes`; 0 keeps the 16 KiB default, a negative value is a `ConfigError`, never recorded |
 | Delegated concurrency | `DelegationConfig.MaxConcurrentChildren` | `engine.Spec.MaxConcurrentChildren` ↔ `agent.SpawnerOptions.MaxConcurrentChildren`; 0 selects the default of 8, a positive value replaces it, a negative value is a `ConfigError` through the facade or engine (a directly constructed spawner treats it as the default), never recorded |
 

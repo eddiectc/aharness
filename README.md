@@ -175,6 +175,9 @@ behavior are enumerated in
 [architecture §5](docs/architecture/tools.md#5-tools); the caps and timeouts
 are in [limits.md](docs/limits.md).
 
+Component hosts can set `tools.Options.CommandRewriter` to optimize validated
+`run_command` commands without taking over shell execution.
+
 `ToolsConfig.Disable` removes a builtin, `Extra` registers caller tools, and
 `RootGrant` narrows what the root is offered and may call without changing the
 session grant. `Config.Authorize` runs before every tool execution, including

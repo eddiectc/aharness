@@ -141,20 +141,30 @@ func (c *spillCapture) finish() (string, bool) {
 	return c.path, true
 }
 
-type spillDetails struct {
-	Spilled bool   `json:"spilled"`
-	Path    string `json:"path"`
+func commandResultDetails(path, rewriteStatus string) json.RawMessage {
+	if path == "" && rewriteStatus == "" {
+		return nil
+	}
+	raw, err := jsonv2.Marshal(struct {
+		Spilled bool   `json:"spilled,omitzero"`
+		Path    string `json:"path,omitempty"`
+		Rewrite string `json:"rewrite,omitempty"`
+	}{path != "", path, rewriteStatus})
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 // finalizeCommandOutput appends the spill path when inline output was
 // truncated, keeping the result at or under the inline cap.
-func finalizeCommandOutput(out string, truncated bool, capture *spillCapture) (string, bool, json.RawMessage) {
+func finalizeCommandOutput(out string, truncated bool, capture *spillCapture, rewriteStatus string) (string, bool, json.RawMessage) {
 	if !truncated {
-		return out, false, nil
+		return out, false, commandResultDetails("", rewriteStatus)
 	}
 	path, ok := capture.finish()
 	if !ok {
-		return out, true, nil
+		return out, true, commandResultDetails("", rewriteStatus)
 	}
 	suffix := "\nfull output: " + path + "\n"
 	if budget := commandOutputCap - len(suffix); budget < 1 || len(out) > budget {
@@ -164,11 +174,7 @@ func finalizeCommandOutput(out string, truncated bool, capture *spillCapture) (s
 		out, _ = capOutput(out, budget)
 	}
 	out += suffix
-	raw, err := jsonv2.Marshal(spillDetails{Spilled: true, Path: path})
-	if err != nil {
-		return out, true, nil
-	}
-	return out, true, json.RawMessage(raw)
+	return out, true, commandResultDetails(path, rewriteStatus)
 }
 
 // createSpillFile creates a unique file under <workDir>/tool-output with mode

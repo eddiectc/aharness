@@ -43,6 +43,38 @@ func baseSpec(t *testing.T, mode Mode) Spec {
 	}
 }
 
+type unavailableCommandRewriter struct{ err error }
+
+func (r unavailableCommandRewriter) Available(context.Context) error { return r.err }
+
+func (unavailableCommandRewriter) Rewrite(context.Context, string, string) (tools.CommandRewrite, error) {
+	return tools.CommandRewrite{}, nil
+}
+
+func TestOpenRejectsUnavailableCommandRewriter(t *testing.T) {
+	want := errors.New("optimizer unavailable")
+	spec := baseSpec(t, ModeNew)
+	spec.ToolOptions.CommandRewriter = unavailableCommandRewriter{err: want}
+	_, err := Open(context.Background(), spec)
+	if !errors.Is(err, want) {
+		t.Fatalf("Open error = %v, want wrapped rewriter availability error", err)
+	}
+}
+
+func TestOpenRejectsRewriterWithCustomRegistryFactory(t *testing.T) {
+	spec := baseSpec(t, ModeNew)
+	spec.ToolOptions.CommandRewriter = unavailableCommandRewriter{err: errors.New("must not check availability")}
+	spec.NewRegistry = func(*tools.Workspace, string, string, string) (*tools.Registry, error) {
+		t.Error("unexpected registry construction")
+		return nil, nil
+	}
+	_, err := Open(t.Context(), spec)
+	var configErr *ConfigError
+	if !errors.As(err, &configErr) || configErr.Field != "ToolOptions.CommandRewriter" {
+		t.Fatalf("Open error = %v, want a command rewriter configuration error", err)
+	}
+}
+
 func TestOpenRejectsNegativeMaxConcurrentChildren(t *testing.T) {
 	spec := baseSpec(t, ModeNew)
 	spec.MaxConcurrentChildren = -1

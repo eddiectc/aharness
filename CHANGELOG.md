@@ -8,6 +8,12 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `tools.Options.CommandRewriter` lets component hosts rewrite `run_command`
+  commands without replacing SDK execution. The result reports rewrite status
+  in `details.rewrite` ([#129](https://github.com/eddiectc/aharness/issues/129)).
+
 ### Fixed
 
 - `edit_file` distinguishes a missing file from an existing file without an
