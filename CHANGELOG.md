@@ -8,11 +8,19 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+## [v0.21.0] - 2027-01-02
+
 ### Added
 
 - `ModelRetryPolicy.RetryAfterPartialOutput` lets root and observed child
   streams retry transport failures after text or reasoning deltas. Handle
   `ModelAttemptAbandoned` to reconcile the failed attempt's live output.
+
+### Notes
+
+- Fake-provider tests verify recovery after a partial stream. The hosted
+  OpenCode Go smoke returned HTTP 400 before streaming, so live recovery
+  remains unverified.
 
 ## [v0.20.0] - 2027-01-01
 
@@ -1257,7 +1265,8 @@ no binary, CLI, or TUI, and `go.mod` is unchanged by the release.
 - Real-provider smokes remain a release prerequisite for a stable release; the
   automated suite runs against fake providers.
 
-[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/eddiectc/aharness/compare/v0.21.0...HEAD
+[v0.21.0]: https://github.com/eddiectc/aharness/compare/v0.20.0...v0.21.0
 [v0.20.0]: https://github.com/eddiectc/aharness/compare/v0.19.1...v0.20.0
 [v0.19.1]: https://github.com/eddiectc/aharness/compare/v0.19.0...v0.19.1
 [v0.19.0]: https://github.com/eddiectc/aharness/compare/v0.18.1...v0.19.0
