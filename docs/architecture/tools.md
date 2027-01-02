@@ -237,8 +237,9 @@ afterthoughts. Schemas are hand-written `json.RawMessage` constants. Arguments
 are decoded into typed structs with `RejectUnknownMembers(true)`; tests assert
 that each schema and its argument struct agree. `read_file` returns line
 numbers so the model can reference what it saw; `search` returns locations so
-the model can page; `edit_file` errors state whether the match was absent or
-ambiguous. These ACI choices are the highest-leverage prompt work in v1.
+the model can page; `edit_file` messages distinguish a missing file from a
+missing `old_string` match (both `not_found`) and an ambiguous match. These ACI
+choices are the highest-leverage prompt work in v1.
 
 Caller tools are registered through the public facade. Their declarations are
 recorded in `session_start.custom_tools` (at most 32 tools, 64 KiB total,

@@ -37,6 +37,9 @@ func TestEditFileZeroMatch(t *testing.T) {
 	if res.OK || res.Code != CodeNotFound {
 		t.Errorf("edit_file(zero match) = ok=%v code=%s, want not_found", res.OK, res.Code)
 	}
+	if want := "old_string not found in f.txt"; !strings.Contains(res.Error, want) {
+		t.Errorf("edit_file(zero match) error = %q, want it to contain %q", res.Error, want)
+	}
 	if got := mustReadFile(t, dir, "f.txt"); got != "hello\n" {
 		t.Errorf("content changed to %q", got)
 	}
@@ -122,6 +125,9 @@ func TestEditFileCreateRequiresAbsentAndEmptyOld(t *testing.T) {
 	})
 	if res.OK || res.Code != CodeNotFound {
 		t.Errorf("edit_file(missing with old_string) = ok=%v code=%s, want not_found", res.OK, res.Code)
+	}
+	if want := "file not found: absent.txt"; !strings.Contains(res.Error, want) {
+		t.Errorf("edit_file(missing with old_string) error = %q, want it to contain %q", res.Error, want)
 	}
 
 	res = executeArgs(t, r, "edit_file", map[string]any{
