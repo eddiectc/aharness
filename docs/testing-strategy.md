@@ -84,6 +84,8 @@ only for tests.
 - `read_file`, `edit_file`, `search`, and `run_command`: offsets/limits,
   binary/large files, exact-byte replacement, atomic writes, RE2/glob/case
   handling, timeout/process-group kill, output caps and spill files.
+  Command rewriter tests cover validation order, fallback, and the shared
+  deadline while exercising the same execution path.
 - `read_image`, `generate_image`, and `generate_model`: image sniffing/caps,
   GLB container validation, the OpenAI-compatible generations and edits
   requests, the 3D generation JSON/multipart request, output path containment,

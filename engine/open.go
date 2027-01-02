@@ -39,6 +39,14 @@ func Open(ctx context.Context, spec Spec) (*Host, error) {
 	if spec.MaxConcurrentChildren < 0 {
 		return nil, configError("MaxConcurrentChildren", "must not be negative")
 	}
+	if rewriter := spec.ToolOptions.CommandRewriter; rewriter != nil {
+		if spec.NewRegistry != nil {
+			return nil, configError("ToolOptions.CommandRewriter", "configure and validate the rewriter in NewRegistry when using a custom factory")
+		}
+		if err := rewriter.Available(ctx); err != nil {
+			return nil, fmt.Errorf("command rewriter unavailable: %w", err)
+		}
+	}
 	if spec.ToolOptions.MaxTaskBytes < 0 {
 		return nil, configError("ToolOptions.MaxTaskBytes", "must not be negative")
 	}

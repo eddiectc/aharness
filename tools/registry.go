@@ -48,7 +48,8 @@ type Registry struct {
 	toolsetVersion string
 }
 
-// NewRegistry constructs the tool registry for one workspace.
+// NewRegistry constructs the tool registry for one workspace. Use
+// NewRegistryChecked to check rewriter availability during construction.
 func NewRegistry(ws *Workspace, opts Options) *Registry {
 	r := &Registry{
 		ws:       ws,
@@ -71,6 +72,17 @@ func NewRegistry(ws *Workspace, opts Options) *Registry {
 		"generate_model": r.executeGenerateModel,
 	}
 	return r
+}
+
+// NewRegistryChecked constructs a registry after checking an optional command
+// rewriter. It returns an error when the rewriter is configured but unavailable.
+func NewRegistryChecked(ctx context.Context, ws *Workspace, opts Options) (*Registry, error) {
+	if rewriter := opts.CommandRewriter; rewriter != nil {
+		if err := rewriter.Available(ctx); err != nil {
+			return nil, fmt.Errorf("command rewriter unavailable: %w", err)
+		}
+	}
+	return NewRegistry(ws, opts), nil
 }
 
 // SetSpawning attaches the delegated-task runner to an already constructed

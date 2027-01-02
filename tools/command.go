@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -64,27 +65,50 @@ func (r *Registry) executeRunCommand(ctx context.Context, args json.RawMessage) 
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
 	defer cancel()
 
+	rewriter := r.opts.CommandRewriter
+	command, rewriteStatus := rewriteCommand(runCtx, rewriter, a.Command, dir)
+
 	stdout := &cappedBuffer{max: commandOutputCap}
 	stderr := &cappedBuffer{max: commandOutputCap}
 	spill := newSpillCapture(r.opts.WorkDir, commandOutputCap)
-	cmd := newShellCommand(runCtx, a.Command, dir, commandEnv(r.opts), commandWaitDelay)
-	cmd.Stdout = spillWriter{inline: stdout, capture: spill, stream: 0}
-	cmd.Stderr = spillWriter{inline: stderr, capture: spill, stream: 1}
-	cmd.Stdin = nil
+	env := commandEnv(r.opts)
+	newCommand := func(command string) *exec.Cmd {
+		cmd := newShellCommand(runCtx, command, dir, env, commandWaitDelay)
+		cmd.Stdout = spillWriter{inline: stdout, capture: spill, stream: 0}
+		cmd.Stderr = spillWriter{inline: stderr, capture: spill, stream: 1}
+		cmd.Stdin = nil
+		return cmd
+	}
 
 	start := time.Now()
-	if err := cmd.Start(); err != nil {
+	cmd := newCommand(command)
+	if rewriter != nil {
+		if res, stopped := commandStartContextFailure(ctx, runCtx); stopped {
+			return res
+		}
+	}
+	startErr := cmd.Start()
+	if rewriteStatus == "applied" && errors.Is(startErr, syscall.E2BIG) {
+		// exec rejected the replacement before the shell could run.
+		rewriteStatus = "fallback"
+		cmd = newCommand(a.Command)
+		if res, stopped := commandStartContextFailure(ctx, runCtx); stopped {
+			return res
+		}
+		startErr = cmd.Start()
+	}
+	if startErr != nil {
 		elapsed := time.Since(start).Milliseconds()
 		if code, msg, timedOut := commandContextFailure(ctx, runCtx); code != "" {
 			return Result{OK: false, Code: code, Error: msg, TimedOut: timedOut, DurationMS: elapsed}
 		}
-		return Result{OK: false, Code: CodeSpawnFailed, Error: sanitizeUTF8(fmt.Sprintf("start command: %v", err)), DurationMS: elapsed}
+		return Result{OK: false, Code: CodeSpawnFailed, Error: sanitizeUTF8(fmt.Sprintf("start command: %v", startErr)), Details: commandResultDetails("", rewriteStatus), DurationMS: elapsed}
 	}
 	waitErr := cmd.Wait()
 	elapsed := time.Since(start).Milliseconds()
 
 	out, streamTruncated := commandOutput(stdout, stderr)
-	out, truncated, details := finalizeCommandOutput(out, streamTruncated, spill)
+	out, truncated, details := finalizeCommandOutput(out, streamTruncated, spill, rewriteStatus)
 	if code, msg, timedOut := commandContextFailure(ctx, runCtx); code != "" {
 		return Result{
 			OK:         false,
@@ -122,6 +146,34 @@ func (r *Registry) executeRunCommand(ctx context.Context, args json.RawMessage) 
 			DurationMS: elapsed,
 		}
 	}
+}
+
+func rewriteCommand(ctx context.Context, rewriter CommandRewriter, original, dir string) (command, status string) {
+	if rewriter == nil || ctx.Err() != nil {
+		return original, ""
+	}
+	rewrite, err := rewriter.Rewrite(ctx, original, dir)
+	switch {
+	case err != nil:
+		return original, "fallback"
+	case !rewrite.Rewritten || rewrite.Command == original:
+		return original, "unchanged"
+	case strings.TrimSpace(rewrite.Command) == "" || strings.ContainsRune(rewrite.Command, 0):
+		return original, "fallback"
+	default:
+		return rewrite.Command, "applied"
+	}
+}
+
+func commandStartContextFailure(parent, runCtx context.Context) (Result, bool) {
+	if code, msg, timedOut := commandContextFailure(parent, runCtx); code != "" {
+		return Result{Code: code, Error: msg, TimedOut: timedOut}, true
+	}
+	// The deadline can elapse before its timer delivers cancellation.
+	if deadline, ok := runCtx.Deadline(); ok && !time.Now().Before(deadline) {
+		return Result{Code: CodeTimeout, Error: "command timed out", TimedOut: true}, true
+	}
+	return Result{}, false
 }
 
 // commandContextFailure classifies a canceled or timed-out command context.

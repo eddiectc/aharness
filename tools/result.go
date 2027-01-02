@@ -4,6 +4,7 @@
 package tools
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -129,6 +130,24 @@ var (
 	ErrNoImageSupport   = errors.New("the configured model does not accept image input")
 )
 
+// CommandRewriter is a trusted host optimizer, not an authorization hook.
+// Available checks readiness before construction. Rewrite receives the original
+// command and its validated absolute cwd. It must honor ctx and must not execute
+// the command. A returned error or invalid replacement falls back to the
+// original command if ctx is still live. The registry recovers Rewrite panics;
+// constructors do not recover Available panics.
+type CommandRewriter interface {
+	Available(ctx context.Context) error
+	Rewrite(ctx context.Context, command, cwd string) (CommandRewrite, error)
+}
+
+// CommandRewrite proposes a replacement for the shell command. Set Rewritten
+// to false to leave the command unchanged; Command is then ignored.
+type CommandRewrite struct {
+	Command   string
+	Rewritten bool
+}
+
 // Options configures harness-owned tool resources. TmpDir is the per-run
 // TMPDIR the run_command child receives; WorkDir is the per-run work directory
 // used to spill oversized command output, and an empty WorkDir disables
@@ -217,6 +236,11 @@ type Options struct {
 	// negative value is a configuration error at facade/engine construction;
 	// a directly constructed Registry treats it as 0.
 	MaxTaskBytes int
+	// CommandRewriter optionally rewrites commands before execution. Nil leaves
+	// run_command unchanged. This option is not recorded or enforced on resume
+	// or fork. engine.Open and NewRegistryChecked check Available; NewRegistry
+	// assumes the host has already checked readiness.
+	CommandRewriter CommandRewriter
 }
 
 // Schema returns the canonical declaration for one tool.
