@@ -36,9 +36,9 @@ only for tests.
 - Prompt and agent definitions: versioned prompt inventory, environment block,
   definition parsing and precedence, overrides, and replayability of old
   prompt/toolset versions.
-- Retry policy: 429/5xx/transport retries, `Retry-After`, streaming retries
-  only before the first delta, context overflow, and repeated-failure hints and
-  stops.
+- Retry policy: 429/5xx/transport retries, `Retry-After`, pre-delta retries,
+  opt-in post-delta abandonment, context overflow, and repeated-failure hints
+  and stops.
 - Delegation: child grants, depth one, read-only concurrent fan-out,
   `ConcurrencySafe`, child budgets/accounting, display ordering, and
   parent/child session metadata.

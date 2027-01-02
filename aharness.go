@@ -118,7 +118,7 @@ type Config struct {
 }
 
 // ModelRetryPolicy sets the transport retry budget and exponential backoff.
-// A zero field keeps its SDK default. Negative values are invalid.
+// Zero values keep the defaults. Negative counts and delays are invalid.
 type ModelRetryPolicy struct {
 	// MaxRetries counts retries after the initial attempt (default 4).
 	// The total number of attempts is capped at math.MaxInt.
@@ -126,6 +126,10 @@ type ModelRetryPolicy struct {
 	// BaseDelay is the first backoff before jitter (default 1s). It doubles
 	// for later retries up to 30s before jitter. Retry-After takes precedence.
 	BaseDelay time.Duration
+	// RetryAfterPartialOutput lets a retryable transport failure replace a
+	// stream that emitted text or reasoning. Handle ModelAttemptAbandoned to
+	// reconcile that output. The default is false.
+	RetryAfterPartialOutput bool
 }
 
 // Agent is one durable session and the loop that advances it.

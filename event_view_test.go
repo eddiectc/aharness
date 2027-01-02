@@ -3,6 +3,7 @@ package aharness_test
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ func TestViewEventKindsAndJSON(t *testing.T) {
 		{aharness.RunStarted{EventMeta: meta, RunID: "r", Turn: 1}, "run_started"},
 		{aharness.TextDelta{EventMeta: meta, Text: "delta"}, "text_delta"},
 		{aharness.ReasoningDelta{EventMeta: meta, Text: "thinking"}, "reasoning_delta"},
+		{aharness.ModelAttemptAbandoned{EventMeta: meta, Turn: 9, Attempt: 2}, "model_attempt_abandoned"},
 		{aharness.ResponseCompleted{EventMeta: meta, Turn: 1, Text: "done", Usage: aharness.Usage{InputTokens: 1}}, "response_completed"},
 		{aharness.ToolStarted{EventMeta: meta, Turn: 1, Call: aharness.ToolCall{ID: "c", Name: "read_file"}}, "tool_started"},
 		{aharness.ToolCompleted{EventMeta: meta, Turn: 1, CallID: "c", Name: "read_file", OK: true, Code: "ok", ExitCode: exit}, "tool_completed"},
@@ -53,10 +55,16 @@ func TestViewEventKindsAndJSON(t *testing.T) {
 		if decoded["time"] != "2026-01-02T03:04:05Z" {
 			t.Errorf("JSON time for %T = %v", tc.event, decoded["time"])
 		}
+		if tc.kind == "model_attempt_abandoned" {
+			want := map[string]any{"kind": tc.kind, "time": "2026-01-02T03:04:05Z", "session": "s", "turn": float64(9), "attempt": float64(2)}
+			if !reflect.DeepEqual(decoded, want) {
+				t.Errorf("abandonment JSON = %v, want %v", decoded, want)
+			}
+		}
 		seen[tc.kind] = true
 	}
-	if len(seen) != 13 {
-		t.Fatalf("kinds covered = %d, want 13", len(seen))
+	if len(seen) != 14 {
+		t.Fatalf("kinds covered = %d, want 14", len(seen))
 	}
 }
 

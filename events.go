@@ -41,6 +41,15 @@ type ReasoningDelta struct {
 	Text string
 }
 
+// ModelAttemptAbandoned marks a failed attempt before its replacement starts.
+// Discard or mark the current partial text and reasoning for Session; do not
+// change completed responses. Attempt is the one-based abandoned attempt.
+type ModelAttemptAbandoned struct {
+	EventMeta
+	Turn    int
+	Attempt int
+}
+
 // ResponseCompleted is emitted after model_response is durable.
 type ResponseCompleted struct {
 	EventMeta
@@ -211,6 +220,7 @@ type RunFinished struct {
 func (RunStarted) event()              {}
 func (TextDelta) event()               {}
 func (ReasoningDelta) event()          {}
+func (ModelAttemptAbandoned) event()   {}
 func (ResponseCompleted) event()       {}
 func (ToolStarted) event()             {}
 func (ToolCompleted) event()           {}
@@ -227,6 +237,7 @@ const (
 	EventKindRunStarted              = "run_started"
 	EventKindTextDelta               = "text_delta"
 	EventKindReasoningDelta          = "reasoning_delta"
+	EventKindModelAttemptAbandoned   = "model_attempt_abandoned"
 	EventKindResponseCompleted       = "response_completed"
 	EventKindToolStarted             = "tool_started"
 	EventKindToolCompleted           = "tool_completed"
@@ -250,6 +261,7 @@ type EventView struct {
 
 	RunID          string `json:"run_id,omitempty"`
 	Turn           int    `json:"turn,omitempty"`
+	Attempt        int    `json:"attempt,omitzero"`
 	ResumedFromSeq uint64 `json:"resumed_from_seq,omitempty"`
 	Model          string `json:"model,omitempty"`
 	Dialect        string `json:"dialect,omitempty"`
@@ -327,6 +339,12 @@ func ViewEvent(ev Event) EventView {
 		view := meta(ev.EventMeta)
 		view.Kind = EventKindReasoningDelta
 		view.Text = ev.Text
+		return view
+	case ModelAttemptAbandoned:
+		view := meta(ev.EventMeta)
+		view.Kind = EventKindModelAttemptAbandoned
+		view.Turn = ev.Turn
+		view.Attempt = ev.Attempt
 		return view
 	case ResponseCompleted:
 		view := meta(ev.EventMeta)
@@ -492,6 +510,8 @@ func eventFromInternal(ev agent.DisplayEvent, session string, now time.Time) (Ev
 		return TextDelta{EventMeta: meta, Text: ev.Text}, true
 	case agent.ReasoningDelta:
 		return ReasoningDelta{EventMeta: meta, Text: ev.Text}, true
+	case agent.ModelAttemptAbandoned:
+		return ModelAttemptAbandoned{EventMeta: meta, Turn: ev.Turn, Attempt: ev.Attempt}, true
 	case agent.ResponseCompleted:
 		return ResponseCompleted{
 			EventMeta:         meta,

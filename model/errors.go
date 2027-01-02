@@ -60,7 +60,7 @@ func (e *HTTPError) Is(target error) bool {
 	return target == ErrAuth && e.Unauthorized()
 }
 
-// TransportError wraps a connection-level failure before a response arrives.
+// TransportError wraps a connection-level failure opening or reading a response.
 type TransportError struct {
 	Err error
 }
@@ -76,9 +76,8 @@ type ProtocolError struct {
 func (e *ProtocolError) Error() string { return "provider protocol: " + e.Err.Error() }
 func (e *ProtocolError) Unwrap() error { return e.Err }
 
-// PartialError wraps a failure that occurred after at least one assistant-text
-// delta was emitted. A streamed retry after output began would duplicate
-// stdout, so the agent treats it as terminal. Text and Bytes are diagnostics
+// PartialError wraps a failure after a stream emitted assistant text.
+// Reasoning-only failures may have no wrapper. Text and Bytes are diagnostics
 // only and are never projected.
 type PartialError struct {
 	Err   error

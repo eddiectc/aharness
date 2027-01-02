@@ -331,10 +331,8 @@ Tool-argument deltas are never displayed, and empty placeholders do not count.
   normal JSON response, so local compatible servers keep working.
 - Final usage is required. A completed stream without usage is a
   `protocol_error`; the harness does not silently undercount tokens.
-- Retries happen only before the first display output. After the first text or
-  thinking delta, any failure is terminal and is wrapped in `PartialError`
-  carrying capped partial text and the emitted byte count; it is never retried,
-  because a retry would duplicate the display and could duplicate tool calls.
+- After a text or thinking delta, transport failures are terminal by default.
+  Hosts can opt into retrying them as described in [§8](failures.md#8-failure-handling).
 - Caps: 4 MiB per SSE event, 1 MiB assembled response, 8 MiB total stream,
   64 KiB partial text. The event cap exceeds the response cap for terminal
   events; over-cap, invalid JSON, duplicate names, and invalid UTF-8 are
@@ -355,9 +353,10 @@ Tool-argument deltas are never displayed, and empty placeholders do not count.
   is 4 MiB so JSON escaping fits. A tool result's text stays at 64 KiB and an
   image is a separate channel with its own 512 KiB encoded cap, so an executed
   response is not logged truncated and resume stays consistent.
-- A failed stream after deltas appends one `error` event with the partial byte
-  count and capped partial text; no `model_response` is written and the partial
-  text is not projected. An interactive interrupt appends `interrupt` instead.
+- A terminal stream failure appends `error` with partial diagnostics when
+  available; an interactive interrupt appends `interrupt` instead. A retried
+  failure records `model_retry` without partial output. Neither writes a
+  `model_response` or projects the failed attempt's output.
 - No per-delta events are written. The log size and projection behavior stay
   proportional to complete responses.
 

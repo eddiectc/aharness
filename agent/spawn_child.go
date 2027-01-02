@@ -387,9 +387,7 @@ func (s *Spawner) childConfig(def AgentDefinition, modelID, effort string, resol
 		Pricing:        resolution.Pricing,
 		ThinkingEffort: effort,
 		Interactive:    false,
-		// A child streams only when a host observes it: streaming costs the
-		// retry budget after the first assistant-text delta, and an unobserved
-		// child's partial text has no consumer.
+		// An unobserved child's deltas have no consumer.
 		Stream: s.opts.Observe != nil,
 	}
 }
@@ -431,9 +429,7 @@ func (s *Spawner) continuedConfig(state State, call tools.Call) Config {
 		Pricing:        state.Pricing,
 		ThinkingEffort: state.ThinkingEffort,
 		Interactive:    false,
-		// A child streams only when a host observes it: streaming costs the
-		// retry budget after the first assistant-text delta, and an unobserved
-		// child's partial text has no consumer.
+		// An unobserved child's deltas have no consumer.
 		Stream: s.opts.Observe != nil,
 	}
 }

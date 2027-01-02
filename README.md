@@ -135,6 +135,9 @@ surface, field-level rules, and compatibility rules are in
   agent's cumulative turn and token usage; `RunTimeout` and `ModelTimeout`
   bound one run and one model attempt (zero means no deadline). `ModelRetry`
   sets the retry count and base delay for root and delegated model calls.
+  Set `ModelRetry: aharness.ModelRetryPolicy{RetryAfterPartialOutput: true}`
+  to retry a stream disconnect after deltas. On `ModelAttemptAbandoned`,
+  discard or mark that session's partial text and reasoning before the retry.
   `Config.Limits` caps one model call, and an unset output budget omits
   `max_tokens`/`max_output_tokens` (except Anthropic Messages, which sends its
   required 8192-token default) so the model's advertised ceiling is never

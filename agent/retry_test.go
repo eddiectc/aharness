@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"testing"
 	"testing/synctest"
@@ -256,6 +257,45 @@ func TestRunCancelDuringRetryBackoffMapsInterrupted(t *testing.T) {
 	})
 }
 
+func TestInterruptOnAbandonmentPreservesPartialDiagnostics(t *testing.T) {
+	cfg := testConfig()
+	cfg.Stream = true
+	cfg.ModelRetry.RetryAfterPartialOutput = true
+	ctl := &testController{}
+	cfg.Controller = ctl
+	cfg.Display = func(ev DisplayEvent) error {
+		switch ev := ev.(type) {
+		case ModelAttemptAbandoned:
+			ctl.interrupt()
+		case ModelStarted:
+			if ev.Attempt != 1 {
+				t.Errorf("started attempt %d after interrupt", ev.Attempt)
+			}
+		}
+		return nil
+	}
+	const partial = "unfinished"
+	comp := &fakeStreamCompleter{steps: []streamStep{
+		{deltas: []string{partial}, err: &model.TransportError{Err: io.ErrUnexpectedEOF}},
+		{resp: model.Response{Text: "after interrupt", FinishReason: model.FinishStop}},
+	}}
+	store := &fakeStore{}
+	runner := newRunner(cfg, comp, &fakeToolset{}, store)
+	runner.jitter = func(time.Duration) time.Duration { return 0 }
+	startTestSession(t, runner)
+	res, err := runner.Run(t.Context(), defaultRunOptions())
+	if err != nil || res.Status != StopCompleted || comp.calls != 2 {
+		t.Fatalf("Run = %s, %v after %d calls, want completed after interrupt", res.Status, err, comp.calls)
+	}
+	events := eventsByType(store, session.TypeInterrupt)
+	if len(events) != 1 {
+		t.Fatalf("interrupts = %d, want 1", len(events))
+	}
+	if data := decodePayload[interruptData](t, events[0]); data.PartialText != partial || data.PartialBytes != len(partial) {
+		t.Errorf("interrupt partial = %q (%d bytes), want %q (%d bytes)", data.PartialText, data.PartialBytes, partial, len(partial))
+	}
+}
+
 func TestRetryDelay(t *testing.T) {
 	transport := &model.TransportError{Err: errors.New("connection reset")}
 	tests := []struct {
@@ -290,6 +330,7 @@ func TestRetryErrorClassification(t *testing.T) {
 	tests := []struct {
 		name       string
 		err        error
+		displayed  bool
 		retryable  bool
 		wantClass  string
 		wantStatus int
@@ -301,10 +342,14 @@ func TestRetryErrorClassification(t *testing.T) {
 		{name: "deadline", err: context.DeadlineExceeded, retryable: true, wantClass: retryClassTransport},
 		{name: "protocol", err: &model.ProtocolError{Err: fmt.Errorf("bad json")}, retryable: false, wantClass: errorClassProtocol},
 		{name: "canceled", err: context.Canceled, retryable: false, wantClass: retryClassTransport},
+		{name: "transport canceled inside live operation", err: &model.TransportError{Err: context.Canceled}, retryable: true, wantClass: retryClassTransport},
+		{name: "bare EOF after output", err: io.ErrUnexpectedEOF, displayed: true, wantClass: retryClassTransport},
+		{name: "overload after output", err: &model.HTTPError{StatusCode: 529}, displayed: true, wantClass: retryClassHTTP, wantStatus: 529},
+		{name: "display deadline after output", err: fmt.Errorf("%w: %w", errDisplay, context.DeadlineExceeded), displayed: true, wantClass: retryClassTransport},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := retryableError(tt.err); got != tt.retryable {
+			if got := retryableError(tt.err, tt.displayed); got != tt.retryable {
 				t.Fatalf("retryableError(%v) = %v, want %v", tt.err, got, tt.retryable)
 			}
 			class, status := retryErrorClass(tt.err)

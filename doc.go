@@ -38,9 +38,8 @@
 // host merges children into one view. Distinct child sinks, and a child sink
 // versus the run's own stream, may run concurrently, so a sink must be safe for
 // concurrent use and must not block. Registering an observer enables streaming
-// for delegated children, which makes a post-delta transport failure terminal
-// for that child instead of retried; an unobserved child keeps the counter-only
-// stream and the full retry budget. A sink error or panic terminates that child
+// for delegated children under the same retry policy as the root; an
+// unobserved child keeps the counter-only stream. A sink error or panic terminates that child
 // as internal_error and leaves its siblings and the run untouched.
 //
 // Transcript reads the durable display transcript of any session under a state
@@ -55,10 +54,11 @@
 // the same ordering for the blocking Run. ViewEvent projects any event to a
 // flat JSON shape with a stable kind discriminator.
 //
-// Transport retries happen only before the first assistant-text delta.
-// ModelStarted.Attempt greater than one therefore marks a retry with no
-// partial text to reconcile. Once partial text has been displayed, a failure is
-// terminal and the partial text is retained rather than reset.
+// By default, transport retries stop after the first text or reasoning delta.
+// With ModelRetryPolicy.RetryAfterPartialOutput, the SDK emits
+// ModelAttemptAbandoned before replacing a stream after a transport failure.
+// Handle it on the root or child stream to discard or mark that session's
+// partial text and reasoning.
 //
 // # Tools and policy
 //
