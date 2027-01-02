@@ -25,6 +25,11 @@ type editFileArgs struct {
 
 const maxEditFileBytes = 2 << 20
 
+type editNotFoundError string
+
+func (e editNotFoundError) Error() string { return string(e) }
+func (e editNotFoundError) Unwrap() error { return ErrEditNotFound }
+
 func (r *Registry) executeEdit(ctx context.Context, args json.RawMessage) Result {
 	if err := ctx.Err(); err != nil {
 		return errorResult(err)
@@ -68,7 +73,7 @@ func (r *Registry) executeEdit(ctx context.Context, args json.RawMessage) Result
 		mode = info.Mode().Perm() | (info.Mode() & (os.ModeSetuid | os.ModeSetgid | os.ModeSticky))
 	} else {
 		if a.OldString != "" {
-			return errorResult(fmt.Errorf("%w: %s", ErrEditNotFound, a.Path))
+			return errorResult(editNotFoundError("edit_file: file not found: " + a.Path))
 		}
 		content = nil
 		mode = 0o644
@@ -78,7 +83,7 @@ func (r *Registry) executeEdit(ctx context.Context, args json.RawMessage) Result
 	if exists {
 		switch {
 		case matches == 0:
-			return errorResult(fmt.Errorf("%w: %s", ErrEditNotFound, a.Path))
+			return errorResult(editNotFoundError("edit_file: old_string not found in " + a.Path))
 		case matches > 1 && !a.ReplaceAll:
 			return errorResult(fmt.Errorf("%w: %s has %d matches", ErrEditAmbiguous, a.Path, matches))
 		}

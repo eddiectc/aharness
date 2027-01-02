@@ -8,6 +8,11 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- `edit_file` distinguishes a missing file from an existing file without an
+  exact `old_string` match. Both still return `not_found`.
+
 ## [v0.21.0] - 2027-01-02
 
 ### Added
