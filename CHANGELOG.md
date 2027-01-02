@@ -8,6 +8,12 @@ changes are called out under **Changed** and **Removed**.
 
 ## [Unreleased]
 
+### Added
+
+- `ModelRetryPolicy.RetryAfterPartialOutput` lets root and observed child
+  streams retry transport failures after text or reasoning deltas. Handle
+  `ModelAttemptAbandoned` to reconcile the failed attempt's live output.
+
 ## [v0.20.0] - 2027-01-01
 
 ### Added

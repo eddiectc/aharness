@@ -98,9 +98,8 @@ type SpawnerOptions struct {
 	// its run starts. The returned sink may be nil, which observes nothing.
 	// Observe runs from child goroutines during read-only fan-out, so it must be
 	// safe for concurrent use. Registering an observer makes every delegated
-	// child stream, which turns a post-delta transport failure terminal instead
-	// of retried. A returned error or recovered panic terminates that child as
-	// internal_error; siblings and the parent are unaffected.
+	// child stream under the same retry policy as the root. A returned error
+	// or recovered panic terminates only that child as internal_error.
 	Observe func(ChildObservation) ChildSink
 	// ParentSession is the delegating session's ID. A continuation must record
 	// it as its parent_session.

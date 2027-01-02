@@ -21,7 +21,7 @@ const (
 )
 
 // ModelRetryPolicy sets the transport retry budget and exponential backoff.
-// Nonpositive fields keep their SDK defaults for direct runner callers.
+// Nonpositive counts and delays keep their SDK defaults for direct callers.
 type ModelRetryPolicy struct {
 	// MaxRetries counts retries after the initial attempt (default 4).
 	// The total number of attempts is capped at math.MaxInt.
@@ -29,6 +29,10 @@ type ModelRetryPolicy struct {
 	// BaseDelay is the first backoff before jitter (default 1s). It doubles
 	// for later retries up to 30s before jitter. Retry-After takes precedence.
 	BaseDelay time.Duration
+	// RetryAfterPartialOutput lets a retryable transport failure replace a
+	// stream that emitted text or reasoning. Handle ModelAttemptAbandoned to
+	// reconcile that output. The default is false.
+	RetryAfterPartialOutput bool
 }
 
 // Retry classes recorded in model_retry events.
@@ -52,14 +56,10 @@ type completion struct {
 	// reasoningEmitted reports that thinking text reached the display, so the
 	// completed reasoning is not reprinted.
 	reasoningEmitted bool
-	// displayed reports that any model display output (text or thinking)
-	// reached the display; a retry after that point would duplicate it.
-	displayed bool
 }
 
 // callModel calls the completer with the transport retry budget. The request
-// event is logged once per distinct projection; retries reuse it. A retry is
-// allowed only before the first display delta.
+// event is logged once per distinct projection; retries reuse it.
 func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimatedInputTokens int) (completion, error) {
 	if err := r.recordModelRequest(req, turn, estimatedInputTokens); err != nil {
 		return completion{}, fmt.Errorf("%w: %w", errEventStore, err)
@@ -70,15 +70,22 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 		maxRetries = defaultModelRetries
 	}
 	maxAttempts := min(maxRetries, math.MaxInt-1) + 1
+	var previousErr error
 	for attempt := 1; ; attempt++ {
+		if previousErr != nil && ctx.Err() != nil {
+			return completion{}, previousErr
+		}
 		if err := r.emit(ModelStarted{Turn: turn, Attempt: attempt}); err != nil {
 			return completion{}, err
 		}
-		resp, latency, emitted, reasoningEmitted, displayed, err := r.completeOnce(ctx, req)
+		if previousErr != nil && ctx.Err() != nil {
+			return completion{}, previousErr
+		}
+		resp, latency, emitted, reasoningEmitted, err := r.completeOnce(ctx, req)
 		if err == nil {
 			return completion{
 				resp: resp, attempt: attempt, latency: latency, streamed: resp.Streamed,
-				emitted: emitted, reasoningEmitted: reasoningEmitted, displayed: displayed,
+				emitted: emitted, reasoningEmitted: reasoningEmitted,
 			}, nil
 		}
 		// A canceled operation is never retried. The caller classifies it as
@@ -86,19 +93,8 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 		if ctx.Err() != nil {
 			return completion{}, err
 		}
-		// Display output began; a retry would duplicate stdout. Adapters also
-		// wrap this in PartialError, but the displayed flag is the loop's own
-		// guard.
-		if displayed {
-			return completion{}, err
-		}
-		if errors.Is(err, model.ErrContextOverflow) {
-			return completion{}, err
-		}
-		if !retryableError(err) {
-			return completion{}, err
-		}
-		if attempt == maxAttempts {
+		displayed := emitted || reasoningEmitted
+		if attempt == maxAttempts || (displayed && !r.cfg.ModelRetry.RetryAfterPartialOutput) || !retryableError(err, displayed) {
 			return completion{}, err
 		}
 
@@ -125,8 +121,17 @@ func (r *Runner) callModel(ctx context.Context, req model.Request, turn, estimat
 				"delay", delay,
 			)
 		}
-		if err := sleepContext(ctx, delay); err != nil {
-			return completion{}, err
+		if waitErr := sleepContext(ctx, delay); waitErr != nil {
+			if displayed {
+				return completion{}, err // Preserve partial diagnostics if no replacement starts.
+			}
+			return completion{}, waitErr
+		}
+		previousErr = err
+		if displayed {
+			if err := r.emit(ModelAttemptAbandoned{Turn: turn, Attempt: attempt}); err != nil {
+				return completion{}, err
+			}
 		}
 	}
 }
@@ -141,22 +146,20 @@ func (r *Runner) callModelOnce(ctx context.Context, req model.Request, turn, est
 	if err := r.emit(ModelStarted{Turn: turn, Attempt: 1}); err != nil {
 		return completion{}, err
 	}
-	resp, latency, emitted, reasoningEmitted, displayed, err := r.completeOnce(ctx, req)
+	resp, latency, emitted, reasoningEmitted, err := r.completeOnce(ctx, req)
 	if err != nil {
 		return completion{}, err
 	}
 	return completion{
 		resp: resp, attempt: 1, latency: latency, streamed: resp.Streamed,
-		emitted: emitted, reasoningEmitted: reasoningEmitted, displayed: displayed,
+		emitted: emitted, reasoningEmitted: reasoningEmitted,
 	}, nil
 }
 
 // completeOnce performs one attempt with the per-call timeout. It prefers the
 // streaming adapter when -stream is set and falls back to Complete otherwise.
-// It reports whether assistant text and thinking text were emitted, and
-// whether any display output was emitted at all, because a retry may duplicate
-// either.
-func (r *Runner) completeOnce(ctx context.Context, req model.Request) (model.Response, time.Duration, bool, bool, bool, error) {
+// It reports which deltas were emitted so callers can reconcile the display.
+func (r *Runner) completeOnce(ctx context.Context, req model.Request) (model.Response, time.Duration, bool, bool, error) {
 	callCtx := ctx
 	var cancel context.CancelFunc
 	if r.cfg.ModelTimeout > 0 {
@@ -168,14 +171,12 @@ func (r *Runner) completeOnce(ctx context.Context, req model.Request) (model.Res
 		if streamer, ok := r.model.(model.StreamCompleter); ok {
 			emitted := false
 			reasoningEmitted := false
-			displayed := false
 			resp, err := streamer.CompleteStream(callCtx, req, model.StreamHandler{
 				Text: func(delta string) error {
 					if delta == "" {
 						return nil
 					}
 					emitted = true
-					displayed = true
 					return r.emit(TextDelta{Text: delta})
 				},
 				Reasoning: func(delta string) error {
@@ -183,28 +184,29 @@ func (r *Runner) completeOnce(ctx context.Context, req model.Request) (model.Res
 						return nil
 					}
 					reasoningEmitted = true
-					displayed = true
 					return r.emit(ReasoningDelta{Text: delta})
 				},
 			})
-			return resp, time.Since(start), emitted, reasoningEmitted, displayed, err
+			return resp, time.Since(start), emitted, reasoningEmitted, err
 		}
 	}
 	resp, err := r.model.Complete(callCtx, req)
-	return resp, time.Since(start), false, false, false, err
+	return resp, time.Since(start), false, false, err
 }
 
-func retryableError(err error) bool {
-	// Once display output began, a retry would duplicate stdout and could
-	// duplicate tool calls. The adapter wraps those failures in PartialError.
-	if _, ok := errors.AsType[*model.PartialError](err); ok {
+func retryableError(err error, displayed bool) bool {
+	if errors.Is(err, errDisplay) || errors.Is(err, model.ErrContextOverflow) ||
+		(displayed && errors.Is(err, model.ErrStreamLoop)) {
+		return false
+	}
+	if _, partial := errors.AsType[*model.PartialError](err); partial && !displayed {
 		return false
 	}
 	if _, ok := errors.AsType[*model.ProtocolError](err); ok {
 		return false
 	}
 	if httpErr, ok := errors.AsType[*model.HTTPError](err); ok {
-		return httpErr.Retryable()
+		return !displayed && httpErr.Retryable()
 	}
 	if _, ok := errors.AsType[*model.TransportError](err); ok {
 		return true
@@ -256,7 +258,7 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
-		return nil
+		return ctx.Err()
 	}
 }
 

@@ -73,10 +73,9 @@ type DelegationConfig struct {
 	// Parent-level Subagent* events are not delivered to it and keep arriving on
 	// the run's own stream.
 	//
-	// Registering any observer enables streaming for delegated children, which
-	// makes a post-delta transport failure terminal instead of retried. Sinks
-	// for different children may run concurrently, and concurrently with the
-	// run's own event stream; a sink must not block.
+	// Registering any observer enables streaming for delegated children under
+	// the same retry policy as the root. Child sinks can run concurrently with
+	// each other and the run's own event stream; a sink must not block.
 	//
 	// A returned error, or a panic, terminates that child with internal_error.
 	// Siblings and the run are unaffected.

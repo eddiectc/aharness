@@ -37,9 +37,7 @@ type RunStarted struct {
 	ThinkingEffort string
 }
 
-// ModelStarted is emitted before each transport attempt. Attempt greater than
-// one follows a retry, which happens only before any assistant-text delta; a
-// failure after a delta is terminal and the displayed partial text is kept.
+// ModelStarted is emitted before each transport attempt, starting at one.
 type ModelStarted struct {
 	Turn    int
 	Attempt int
@@ -56,6 +54,13 @@ type TextDelta struct {
 // it as a separate thinking block. ResponseCompleted carries the final text.
 type ReasoningDelta struct {
 	Text string
+}
+
+// ModelAttemptAbandoned marks a failed attempt whose displayed text and
+// reasoning should be discarded or marked abandoned before the retry.
+type ModelAttemptAbandoned struct {
+	Turn    int
+	Attempt int // One-based index of the abandoned attempt.
 }
 
 // ResponseCompleted is emitted after model_response is appended.
@@ -206,6 +211,7 @@ func (RunStarted) isDisplayEvent()              {}
 func (ModelStarted) isDisplayEvent()            {}
 func (TextDelta) isDisplayEvent()               {}
 func (ReasoningDelta) isDisplayEvent()          {}
+func (ModelAttemptAbandoned) isDisplayEvent()   {}
 func (ResponseCompleted) isDisplayEvent()       {}
 func (ToolStarted) isDisplayEvent()             {}
 func (ToolCompleted) isDisplayEvent()           {}

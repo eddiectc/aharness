@@ -307,8 +307,8 @@ is the contract for hosts that mix levels today.
 
 `agent.Config.Display func(DisplayEvent) error` is the single runner-to-host
 observation path. Events are `RunStarted`, `ModelStarted`, `ReasoningDelta`,
-`TextDelta`, `ResponseCompleted`, `ToolStarted`, `SubagentStarted`,
-`SubagentProgress`, `SubagentFinished`, `ToolCompleted`, `MessageRecorded`,
+`TextDelta`, `ModelAttemptAbandoned`, `ResponseCompleted`, `ToolStarted`,
+`SubagentStarted`, `SubagentProgress`, `SubagentFinished`, `ToolCompleted`, `MessageRecorded`,
 `SubagentMessageRecorded`, `Notice`, and `RunFinished`, emitted in that contract
 order around the matching durable events. The four subagent events carry
 counters and names only, and host-originated steering text is echoed on
@@ -326,13 +326,13 @@ A child's own event stream is available through
 `agent.SpawnerOptions.Observe` (`DelegationConfig.ObserveChild` at the facade).
 It registers one sink per child that starts a run, after the intent is resolved
 and before `SubagentStarted`. The sink receives that child's `RunStarted`,
-`ModelStarted`, text and thinking deltas, `ResponseCompleted`, `ToolStarted`,
-`ToolCompleted`, `MessageRecorded`, `Notice`, and `RunFinished`, sanitized as for
-the parent display. Identity is structural: the registration names the child
+`ModelStarted`, text and thinking deltas, `ModelAttemptAbandoned`,
+`ResponseCompleted`, `ToolStarted`, `ToolCompleted`, `MessageRecorded`, `Notice`,
+and `RunFinished`, sanitized as for the parent display. The registration names the child
 session, and the facade stamps it on every sink event, because the delta events
 carry no session field. The facade forwards only events with a public form; an
 internal transport event such as `ModelStarted` has no public counterpart and is
-not delivered, and a retry stays visible through `Notice`. One sink is never entered concurrently with itself;
+not delivered. One sink is never entered concurrently with itself;
 distinct child sinks, and a child sink versus the parent display, may run
 concurrently. The sink is synchronous and unbuffered, so a blocking sink
 throttles only that child. A returned error, or a recovered panic, from the
@@ -342,10 +342,9 @@ cause in its report and leaves its siblings and the run untouched.
 Registering an observer sets `Config.Stream` for every delegated child, so an
 observed child streams when its adapter supports streaming and emits one
 buffered `TextDelta` otherwise; `model_response.streamed` records which happened.
-The trade is the same retry rule as the root: once partial text has been
-displayed, a transport failure is terminal instead of retried. An unobserved
-child keeps `Stream: false`, the full retry budget, and the counter-only
-stream.
+The same [streaming retry policy](failures.md#8-failure-handling) applies to
+both root and observed children. An unobserved child keeps `Stream: false`,
+the full retry budget, and the counter-only stream.
 
 Every display event is observation only and carries no provider token or ANSI.
 `ToolCompleted` also carries the structured tool result `details`, which a host
@@ -361,9 +360,9 @@ not a promise of the final totals. `RunStarted.RunID` and `RunFinished.RunID`
 carry the UUIDv7 recorded in `run_start`. `RunFinished` is terminal: the display
 callback is never invoked after `Run` returns, and if the final append or sync
 fails the event iterator closes with the result instead. `RunOptions.OnEvent`
-sees the same blocking-run events in order. Transport retries happen only
-before the first assistant-text delta; after partial text, a failure is
-terminal and the displayed partial text is retained rather than reset.
+sees the same blocking-run events in order. `ModelAttemptAbandoned` applies
+only to the current partial text and thinking in its session, not to completed
+responses. The event is not replayed.
 `ViewEvent` projects any event to a flat JSON shape with a stable `kind`
 discriminator for an SSE or structured-log consumer.
 

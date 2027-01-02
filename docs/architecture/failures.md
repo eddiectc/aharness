@@ -9,8 +9,8 @@ normative for §8 and §9.
 | HTTP 4xx other than 429, auth failure, invalid request | No retry. Append `error`, end with `provider_error`. |
 | Malformed or schema-invalid provider JSON (including duplicate object names or invalid UTF-8) | Append `error`; stop with `protocol_error`. Do not retry. |
 | Stream failure before the first display delta | Retry within the normal transport attempt budget. No output has been written. |
-| Stream failure after the first display delta | Terminal; wrap in `PartialError`, append one `error` with capped partial text and byte count, write no `model_response`, and do not retry. `provider_error` for transport failures, `protocol_error` for malformed events or missing usage. Timeout failures name the bound that fired (total, response-header, or stream idle), the elapsed time, and the bytes received. Partial byte counts are the true received totals on both `error` and `interrupt` events; history displays them, not the capped text length. |
-| Stream idle timeout (no data within the idle bound) | `ErrStreamIdleTimeout` wrapped as a transport failure, so the normal retry policy applies before the first display delta and the terminal `PartialError` policy applies after it. A progressing stream never fires it. |
+| Stream failure after the first display delta | Terminal unless the opt-in below applies. Append one `error` with capped partial text and byte count when available from `PartialError`; write no `model_response`. `provider_error` for transport failures, `protocol_error` for malformed events or missing usage. Timeout failures name the bound that fired (total, response-header, or stream idle), the elapsed time, and the bytes received. Partial byte counts are the true received totals on both `error` and `interrupt` events; history displays them, not the capped text length. |
+| Stream idle timeout (no data within the idle bound) | `ErrStreamIdleTimeout` wrapped as a transport failure, so the normal streaming retry policy applies. A progressing stream never fires it. |
 | Streamed-text loop (`ErrStreamLoop`) | Append one `error` with class `loop`, capped partial text, and the true byte count; append a `user_message` with source `loop-hint` and continue without counting a turn or retrying the call. A second consecutive loop abort appends its `loop` error and ends `protocol_error`. A successful model response resets the streak. On the provider-overflow retry path a loop abort is terminal `protocol_error` with class `loop`. |
 | Completed stream without final usage | `protocol_error`; if output began, the error carries partial diagnostics. The harness does not undercount tokens. |
 | SSE event, assembled response, or total stream over cap | `protocol_error` before any tool executes; after output began, the error is terminal. |
@@ -37,9 +37,14 @@ normative for §8 and §9.
 | Work-directory cleanup failure | Report the leftover path to the host and leave it for inspection; the terminal status is unchanged. A surviving child or a read-only filesystem can cause this; use external isolation for hard containment. Directories that lost owner write permission are restored and retried once, so a child that leaves a read-only tree does not wedge later runs. |
 
 Model requests are retried; tool executions are not. This distinction prevents
-duplicate file edits and commands after a transient failure. Streaming retries
-are further restricted to the pre-output window because host output is not
-transactional.
+duplicate file edits and commands after a transient failure. Set
+`ModelRetryPolicy.RetryAfterPartialOutput` to retry a transport failure
+(including a stream idle timeout, attempt timeout, or disconnect) after a text
+or thinking delta. This uses the same request, budget, and backoff; it does not
+retry provider error events, protocol errors, or a canceled operation. After
+backoff, `ModelAttemptAbandoned` tells the observer to discard or mark that
+attempt's partial output before the replacement starts. Only a completed
+response can enter the projection or execute tools.
 
 Errors wrap with `%w`; branch with `errors.Is`/`errors.As`; never match error
 strings. Error strings are lowercase and have no trailing punctuation.
